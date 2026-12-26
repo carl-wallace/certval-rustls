@@ -14,6 +14,7 @@ use rustls::SignatureScheme;
 use const_oid::db::rfc5280::ID_KP_CLIENT_AUTH;
 use der::Encode;
 
+use crate::error::refused;
 use crate::error::Error;
 use crate::verifier::Verifier;
 use certval::get_trust_anchor_name;
@@ -142,8 +143,10 @@ impl ClientCertVerifier for CertvalClientVerifier {
         intermediates: &[CertificateDer<'_>],
         now: UnixTime,
     ) -> Result<ClientCertVerified, rustls::Error> {
+        let settings = self.verifier.settings_for(now, ID_KP_CLIENT_AUTH)?;
         self.verifier
-            .validate(end_entity, intermediates, &[], now, ID_KP_CLIENT_AUTH)?;
+            .validate(&settings, end_entity, intermediates, &[])
+            .map_err(refused)?;
         Ok(ClientCertVerified::assertion())
     }
 

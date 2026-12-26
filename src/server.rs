@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "turducken")]
+use log::debug;
 use log::warn;
 use rustls::client::danger::HandshakeSignatureValid;
 use rustls::client::danger::ServerCertVerified;
@@ -15,7 +17,10 @@ use rustls::SignatureScheme;
 
 use const_oid::db::rfc5280::ID_KP_SERVER_AUTH;
 
+use crate::error::refused;
 use crate::name;
+#[cfg(feature = "turducken")]
+use crate::turducken::alternates;
 use crate::verifier::Verifier;
 use certval::CertificationPathSettings;
 use certval::PkiEnvironment;
@@ -70,6 +75,8 @@ use certval::PkiEnvironment;
 #[derive(Clone, Debug)]
 pub struct CertvalServerVerifier {
     verifier: Verifier,
+    #[cfg(feature = "turducken")]
+    try_alternates: bool,
 }
 
 impl CertvalServerVerifier {
@@ -79,6 +86,8 @@ impl CertvalServerVerifier {
     pub fn new(pe: Arc<PkiEnvironment>, settings: CertificationPathSettings) -> Self {
         Self {
             verifier: Verifier::new(pe, settings),
+            #[cfg(feature = "turducken")]
+            try_alternates: false,
         }
     }
 
@@ -97,6 +106,20 @@ impl CertvalServerVerifier {
         self.verifier.schemes = schemes;
         self
     }
+
+    /// Also tries the alternate certificates embedded in a server's certificate, which are
+    /// otherwise ignored. **Experimental**, as [`turducken`](crate::turducken) is.
+    ///
+    /// When no path validates for the server's certificate, each alternate is tried in the same
+    /// way, and the name is matched against the one that validates. Each stands on its own, so an
+    /// alternate can be accepted when the certificate that carries it has been revoked. When none
+    /// validates, the error is the server certificate's own.
+    #[cfg(feature = "turducken")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "turducken")))]
+    pub fn with_alternates(mut self) -> Self {
+        self.try_alternates = true;
+        self
+    }
 }
 
 impl ServerCertVerifier for CertvalServerVerifier {
@@ -108,13 +131,28 @@ impl ServerCertVerifier for CertvalServerVerifier {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        let cert = self.verifier.validate(
-            end_entity,
-            intermediates,
-            ocsp_response,
-            now,
-            ID_KP_SERVER_AUTH,
-        )?;
+        let settings = self.verifier.settings_for(now, ID_KP_SERVER_AUTH)?;
+        let validate = |certificate: &[u8]| {
+            self.verifier
+                .validate(&settings, certificate, intermediates, ocsp_response)
+        };
+        let validated = validate(end_entity);
+        #[cfg(feature = "turducken")]
+        let validated = validated.or_else(|e| {
+            if !self.try_alternates {
+                return Err(e);
+            }
+            debug!("trying the alternates of a certificate with no valid path: {e}");
+            alternates(end_entity)
+                .iter()
+                .find_map(|alternate| {
+                    validate(alternate)
+                        .inspect_err(|e| debug!("alternate certificate refused: {e}"))
+                        .ok()
+                })
+                .ok_or(e)
+        });
+        let cert = validated.map_err(refused)?;
         if !name::is_valid_for(&cert, server_name) {
             warn!("certificate refused for {server_name:?}: none of its names matches");
             return Err(CertificateError::NotValidForName.into());

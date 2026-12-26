@@ -40,7 +40,10 @@ fn failure(outcome: &BuildOutcome) -> certval::Error {
     outcome
         .target_rejected
         .or_else(|| outcome.tried.last().and_then(|tried| tried.outcome.err()))
-        .or(outcome.no_paths)
+        // `Unrecognized` here is no certificate source answering, as when the environment has none.
+        .or(outcome
+            .no_paths
+            .filter(|e| *e != certval::Error::Unrecognized))
         .unwrap_or(certval::Error::PathValidation(
             PathValidationStatus::NoPathsFound,
         ))

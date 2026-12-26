@@ -25,6 +25,9 @@ try, and the application's own choice of cryptographic providers.
 - Verifies signatures, on certificates and on the handshake, through the environment's registered
   providers. The rustls `CryptoProvider` the application chose does the rest of the handshake.
 
+[`environment_from_trust_anchors`] makes a `PkiEnvironment` from trust anchors alone, for an
+application that has no intermediates of its own to add.
+
 The main types, [`CertvalServerVerifier`] and [`CertvalClientVerifier`], each carry an example.
 
 ## Revocation
@@ -52,6 +55,17 @@ cannot be asked which algorithms its providers verify, so the default follows th
 software: ECDSA always, and RSA, Ed25519 and ML-DSA with the `rsa`, `eddsa` and `pqc` features. An
 application whose environment verifies other algorithms, through a hardware or platform provider,
 names its schemes with `with_signature_schemes`. The SHA-1 schemes and Ed448 are not offered.
+
+## Alternate certificates
+
+The `turducken` feature, off by default, is experimental and not covered by semantic versioning. It
+adds `CertvalServerVerifier::with_alternates`. A client that calls it also tries the alternate
+certificates embedded in a server's certificate, as [draft-davidben-lamps-turducken-certs] describes,
+when the certificate itself has no valid path: a client that trusts only a post-quantum root can then
+accept a server whose certificate a traditional CA issued. Verifying an ML-DSA signature takes the
+`pqc` feature, or a provider that does it. Client certificates' alternates are not tried.
+
+[draft-davidben-lamps-turducken-certs]: https://datatracker.ietf.org/doc/draft-davidben-lamps-turducken-certs/
 
 ## Not done
 

@@ -25,6 +25,9 @@ rsa = ["certval/rsa"]
 eddsa = ["certval/eddsa"]
 # certval's software ML-DSA and SLH-DSA signature verification.
 pqc = ["certval/pqc"]
+# Experimental, and not covered by semantic versioning: alternate certificates embedded in an end
+# entity certificate, per draft-davidben-lamps-turducken-certs.
+turducken = ["der/derive", "x509-cert/hazmat"]
 
 [dependencies]
 certval = { version = "0.2.0-rc.6", default-features = false, features = ["std", "revocation"] }
@@ -53,3 +56,11 @@ sha1 = "0.11"
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
 x509-cert = { version = "0.3.2", features = ["builder", "std"] }
 x509-ocsp = { version = "0.3.0-rc.1", features = ["builder", "std"] }
+
+[[test]]
+name = "turducken"
+required-features = ["turducken"]
+
+[[test]]
+name = "turducken_verifier"
+required-features = ["turducken", "pqc"]

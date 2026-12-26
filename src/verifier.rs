@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use log::warn;
 use rustls::client::danger::HandshakeSignatureValid;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::UnixTime;
@@ -14,7 +13,6 @@ use rustls::SignatureScheme;
 use der::asn1::ObjectIdentifier;
 use x509_cert::ext::pkix::KeyUsages;
 
-use crate::error::certificate_error;
 use crate::path;
 use crate::signature;
 use certval::CertificationPathSettings;
@@ -52,19 +50,15 @@ impl Verifier {
         }
     }
 
-    /// Validates a path for `end_entity` as of `now`, under a copy of the settings in which the
-    /// time of interest is `now`, `purpose` is required of the certificate and permitted across the
-    /// path, and digitalSignature is required of the certificate when it has a key usage extension.
-    /// Everything else, revocation checking included, is as the application set it. Returns
-    /// the certificate, decoded.
-    pub(crate) fn validate(
+    /// The settings for one handshake: a copy in which the time of interest is `now`, `purpose` is
+    /// required of the certificate and permitted across the path, and digitalSignature is required
+    /// of the certificate when it has a key usage extension. Everything else, revocation checking
+    /// included, is as the application set it.
+    pub(crate) fn settings_for(
         &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        ocsp_response: &[u8],
         now: UnixTime,
         purpose: ObjectIdentifier,
-    ) -> Result<PDVCertificate, rustls::Error> {
+    ) -> Result<CertificationPathSettings, rustls::Error> {
         let mut settings = self.settings.clone();
         let time_of_interest = TimeOfInterest::from_unix_secs(now.as_secs())
             .map_err(|e| rustls::Error::General(format!("time of interest: {e}")))?;
@@ -75,20 +69,27 @@ impl Verifier {
         // of a certificate that has the extension.
         let key_usage = settings.get_target_key_usage().unwrap_or_default();
         settings.set_target_key_usage(key_usage | KeyUsages::DigitalSignature);
-        let refused = |e| {
-            warn!("certificate refused: {e}");
-            certificate_error(e)
-        };
-        let target = path::pdv_certificate(end_entity.as_ref()).map_err(refused)?;
+        Ok(settings)
+    }
+
+    /// Validates a path for the DER-encoded `certificate` under `settings`. Returns the
+    /// certificate, decoded.
+    pub(crate) fn validate(
+        &self,
+        settings: &CertificationPathSettings,
+        certificate: &[u8],
+        intermediates: &[CertificateDer<'_>],
+        ocsp_response: &[u8],
+    ) -> certval::Result<PDVCertificate> {
+        let target = path::pdv_certificate(certificate)?;
         path::validate(
             &self.pe,
-            &settings,
+            settings,
             &target,
             intermediates,
             &self.crls,
             ocsp_response,
-        )
-        .map_err(refused)?;
+        )?;
         Ok(target)
     }
 

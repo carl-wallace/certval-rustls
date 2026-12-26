@@ -3,6 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use log::warn;
 use rustls::CertificateError;
 use rustls::OtherError;
 
@@ -17,7 +18,8 @@ use certval::PathValidationStatus;
 pub enum Error {
     /// certval built no valid path, or refused the certificate: its error.
     Certval(certval::Error),
-    /// No `ClientCertVerifier` can be made from an environment with no trust anchors.
+    /// There are no trust anchors: none were given, or the environment for a `ClientCertVerifier`
+    /// holds none.
     NoTrustAnchors,
 }
 
@@ -25,7 +27,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Certval(e) => write!(f, "certval: {e}"),
-            Error::NoTrustAnchors => f.write_str("the PkiEnvironment holds no trust anchors"),
+            Error::NoTrustAnchors => f.write_str("there are no trust anchors"),
         }
     }
 }
@@ -34,7 +36,7 @@ impl std::error::Error for Error {}
 
 /// Maps certval errors onto rustls errors. A status with no rustls counterpart is
 /// carried whole, as [`Error::Certval`], in `CertificateError::Other`.
-pub(crate) fn certificate_error(e: certval::Error) -> rustls::Error {
+fn certificate_error(e: certval::Error) -> rustls::Error {
     use PathValidationStatus as S;
     let kind = match e {
         certval::Error::PathValidation(status) => match status {
@@ -60,4 +62,10 @@ pub(crate) fn certificate_error(e: certval::Error) -> rustls::Error {
     rustls::Error::InvalidCertificate(
         kind.unwrap_or_else(|| CertificateError::Other(OtherError(Arc::new(Error::Certval(e))))),
     )
+}
+
+/// Logs why a peer's certificate was refused, and gives the rustls error for it.
+pub(crate) fn refused(e: certval::Error) -> rustls::Error {
+    warn!("certificate refused: {e}");
+    certificate_error(e)
 }

@@ -78,8 +78,10 @@ use certval::CertVector;
 use certval::CertificationPathSettings;
 use certval::PkiEnvironment;
 use certval::TaSource;
+use certval_rustls::environment_from_trust_anchors;
 use certval_rustls::CertvalClientVerifier;
 use certval_rustls::CertvalServerVerifier;
+use certval_rustls::Error;
 
 const DAY: Duration = Duration::from_secs(86400);
 
@@ -322,20 +324,7 @@ impl Hierarchy {
 
     /// An environment that trusts the root and holds no intermediate.
     fn environment(&self) -> Arc<PkiEnvironment> {
-        let mut pe = PkiEnvironment::default();
-        pe.populate_5280_pki_environment();
-        let mut anchors = TaSource::new();
-        anchors.push(CertFile {
-            filename: "root".to_string(),
-            bytes: self.root.to_der().unwrap(),
-        });
-        anchors.initialize().unwrap();
-        pe.add_trust_anchor_source(Box::new(anchors));
-        let mut source = CertSource::new();
-        source
-            .initialize(&CertificationPathSettings::default())
-            .unwrap();
-        pe.set_certificate_source(source);
+        let pe = environment_from_trust_anchors([self.root.to_der().unwrap()]).unwrap();
         Arc::new(pe)
     }
 
@@ -944,4 +933,41 @@ fn client_verifier_needs_a_trust_anchor() {
     pe.populate_5280_pki_environment();
     let e = CertvalClientVerifier::new(Arc::new(pe), offline()).unwrap_err();
     assert_eq!(e, certval_rustls::Error::NoTrustAnchors);
+}
+
+#[test]
+fn an_environment_needs_no_certificate_source() {
+    let pki = Hierarchy::new("Sourceless");
+    let verifier = || {
+        let mut anchors = TaSource::new();
+        anchors.push(CertFile {
+            filename: "root".to_string(),
+            bytes: pki.root.to_der().unwrap(),
+        });
+        anchors.initialize().unwrap();
+        let mut pe = PkiEnvironment::default();
+        pe.populate_5280_pki_environment();
+        pe.add_trust_anchor_source(Box::new(anchors));
+        CertvalServerVerifier::new(Arc::new(pe), offline())
+    };
+    let tls13 = &rustls::version::TLS13;
+    connect(tls13, verifier(), &pki.server(), vec![], "localhost").unwrap();
+
+    let untrusted = Hierarchy::new("Other").server();
+    let e = refused(connect(tls13, verifier(), &untrusted, vec![], "localhost"));
+    assert_eq!(e, CertificateError::UnknownIssuer);
+}
+
+#[test]
+fn an_environment_is_made_only_from_trust_anchors_that_decode() {
+    let root = Hierarchy::new("Anchors").root.to_der().unwrap();
+    let truncated = root[..root.len() - 1].to_vec();
+    assert!(matches!(
+        environment_from_trust_anchors([root, truncated]),
+        Err(Error::Certval(_))
+    ));
+    assert!(matches!(
+        environment_from_trust_anchors([[0u8; 0]; 0]),
+        Err(Error::NoTrustAnchors)
+    ));
 }
