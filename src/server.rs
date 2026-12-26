@@ -14,13 +14,13 @@ use rustls::pki_types::UnixTime;
 use rustls::CertificateError;
 use rustls::DigitallySignedStruct;
 use rustls::SignatureScheme;
+#[cfg(feature = "turducken")]
+use turducken_alternates::alternates;
 
 use const_oid::db::rfc5280::ID_KP_SERVER_AUTH;
 
 use crate::error::refused;
 use crate::name;
-#[cfg(feature = "turducken")]
-use crate::turducken::alternates;
 use crate::verifier::Verifier;
 use certval::CertificationPathSettings;
 use certval::PkiEnvironment;
@@ -143,7 +143,12 @@ impl ServerCertVerifier for CertvalServerVerifier {
                 return Err(e);
             }
             debug!("trying the alternates of a certificate with no valid path: {e}");
-            alternates(end_entity)
+            let alternates = alternates(end_entity);
+            for reason in &alternates.skipped {
+                debug!("alternates left out: {reason}");
+            }
+            alternates
+                .certificates
                 .iter()
                 .find_map(|alternate| {
                     validate(alternate)

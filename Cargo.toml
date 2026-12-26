@@ -13,7 +13,10 @@ repository = "https://github.com/carl-wallace/certval-rustls"
 categories = ["cryptography", "network-programming"]
 keywords = ["rustls", "tls", "x509", "pkix", "certval"]
 readme = "README.md"
-include = ["src/**/*.rs", "README.md", "CHANGELOG.md", "LICENSE-APACHE", "LICENSE-MIT"]
+include = ["src/**/*.rs", "/README.md", "CHANGELOG.md", "LICENSE-APACHE", "LICENSE-MIT"]
+
+[workspace]
+members = ["turducken-alternates"]
 
 [features]
 # certval's software RSA signature verification, for RSA-signed certificates and handshakes when no
@@ -27,7 +30,7 @@ eddsa = ["certval/eddsa"]
 pqc = ["certval/pqc"]
 # Experimental, and not covered by semantic versioning: alternate certificates embedded in an end
 # entity certificate, per draft-davidben-lamps-turducken-certs.
-turducken = ["der/derive", "x509-cert/hazmat"]
+turducken = ["dep:turducken-alternates"]
 
 [dependencies]
 certval = { version = "0.2.0-rc.6", default-features = false, features = ["std", "revocation"] }
@@ -42,6 +45,7 @@ rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 # The digests' object identifiers, which the RSASSA-PSS parameters name; nothing is hashed with it.
 sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 spki = { version = "0.8", default-features = false, features = ["alloc"] }
+turducken-alternates = { version = "0.1.0-rc.1", path = "turducken-alternates", optional = true }
 x509-cert = { version = "0.3", default-features = false }
 
 [dev-dependencies]
@@ -56,10 +60,6 @@ sha1 = "0.11"
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
 x509-cert = { version = "0.3.2", features = ["builder", "std"] }
 x509-ocsp = { version = "0.3.0-rc.1", features = ["builder", "std"] }
-
-[[test]]
-name = "turducken"
-required-features = ["turducken"]
 
 [[test]]
 name = "turducken_verifier"

@@ -9,9 +9,6 @@ mod name;
 mod path;
 mod server;
 mod signature;
-#[cfg(feature = "turducken")]
-#[cfg_attr(docsrs, doc(cfg(feature = "turducken")))]
-pub mod turducken;
 mod verifier;
 
 pub use client::CertvalClientVerifier;
@@ -19,3 +16,6 @@ pub use environment::environment_from_trust_anchors;
 pub use error::Error;
 pub use server::CertvalServerVerifier;
 pub use signature::default_signature_schemes;
+#[cfg(feature = "turducken")]
+#[cfg_attr(docsrs, doc(cfg(feature = "turducken")))]
+pub use turducken_alternates as turducken;

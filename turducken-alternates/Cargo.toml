@@ -1,0 +1,21 @@
+[package]
+name = "turducken-alternates"
+version = "0.1.0-rc.1"
+description = """
+Rebuilds the alternate certificates embedded in an end entity certificate, per
+draft-davidben-lamps-turducken-certs. Experimental.
+"""
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/carl-wallace/certval-rustls"
+categories = ["cryptography", "no-std"]
+keywords = ["x509", "pkix", "pqc", "turducken"]
+readme = "README.md"
+include = ["src/**/*.rs", "/README.md", "LICENSE-APACHE", "LICENSE-MIT"]
+
+[dependencies]
+const-oid = { version = "0.10", default-features = false, features = ["db"] }
+der = { version = "0.8", default-features = false, features = ["alloc", "derive", "oid"] }
+spki = { version = "0.8", default-features = false, features = ["alloc"] }
+x509-cert = { version = "0.3", default-features = false, features = ["hazmat"] }

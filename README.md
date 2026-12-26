@@ -65,6 +65,9 @@ when the certificate itself has no valid path: a client that trusts only a post-
 accept a server whose certificate a traditional CA issued. Verifying an ML-DSA signature takes the
 `pqc` feature, or a provider that does it. Client certificates' alternates are not tried.
 
+The `turducken-alternates` crate, re-exported as `turducken`, rebuilds the alternates. It needs
+neither rustls nor certval, so other validators can use it alone.
+
 [draft-davidben-lamps-turducken-certs]: https://datatracker.ietf.org/doc/draft-davidben-lamps-turducken-certs/
 
 ## Not done

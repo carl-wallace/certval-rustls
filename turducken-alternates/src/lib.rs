@@ -1,17 +1,15 @@
-//! Alternate certificates embedded in an end entity certificate, per
-//! [draft-davidben-lamps-turducken-certs-03][draft].
-//!
-//! An outer certificate carries each alternate certificate, which certifies the same subject and
-//! key under another issuer, as an `AlternateIssuerInfo` in its embedded SCT extension.
-//! [`alternates`] rebuilds them; each is then a certificate like any other, to be validated as RFC
-//! 5280 describes.
-//!
-//! **Experimental.** The draft is not finished, and neither this module nor its feature is covered
-//! by semantic versioning.
-//!
-//! [draft]: https://datatracker.ietf.org/doc/draft-davidben-lamps-turducken-certs/03/
+#![no_std]
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
+#![warn(missing_docs, rust_2018_idioms, unused_qualifications)]
 
-use log::debug;
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use const_oid::db::rfc5280::ID_CE_BASIC_CONSTRAINTS;
 use const_oid::db::rfc5280::ID_CE_EXT_KEY_USAGE;
@@ -156,49 +154,68 @@ fn split_u16_prefixed(buf: &[u8]) -> Option<(&[u8], &[u8])> {
     rest.split_at_checked(usize::from(u16::from_be_bytes(*len)))
 }
 
-/// Decodes one entry of a SignedCertificateTimestampList: `None` when it is something other than an
-/// `alternate_issuer_info`, such as a v1 SCT, or is a malformed one.
-fn alternate_issuer_info(entry: &[u8]) -> Option<AlternateIssuerInfo> {
+/// What one entry of a SignedCertificateTimestampList is.
+enum Entry {
+    Alternate(AlternateIssuerInfo),
+    /// An `alternate_issuer_info` that does not decode.
+    Malformed,
+    /// Something else, such as a v1 SCT.
+    Other,
+}
+
+/// Decodes one entry of a SignedCertificateTimestampList.
+fn read_entry(entry: &[u8]) -> Entry {
     // A v1 SCT starts with its one-byte version, 0, which no VersionedTransType starts with.
-    let (transaction_type, body) = entry.split_first_chunk::<2>()?;
+    let Some((transaction_type, body)) = entry.split_first_chunk::<2>() else {
+        return Entry::Other;
+    };
     if u16::from_be_bytes(*transaction_type) != ALTERNATE_ISSUER_INFO_TYPE {
-        return None;
+        return Entry::Other;
     }
     let Some((contents, [])) = split_u16_prefixed(body) else {
-        debug!("ignoring a malformed alternate_issuer_info entry");
-        return None;
+        return Entry::Malformed;
     };
-    AlternateIssuerInfo::from_der(contents)
-        .inspect_err(|e| debug!("ignoring an AlternateIssuerInfo that does not decode: {e}"))
-        .ok()
+    AlternateIssuerInfo::from_der(contents).map_or(Entry::Malformed, Entry::Alternate)
 }
 
 /// Reads the AlternateIssuerInfos from the contents of an embedded SCT extension: a DER-encoded
 /// OCTET STRING that holds a TLS-encoded SignedCertificateTimestampList. A list whose own length is
 /// wrong, or that has an empty entry, which its definition does not allow, yields none. One that
-/// breaks off within an entry yields those before it.
-fn read_alternate_issuer_infos(extn_value: &[u8]) -> Vec<AlternateIssuerInfo> {
+/// breaks off within an entry yields those before it. What is passed over is noted in `skipped`.
+fn read_alternate_issuer_infos(
+    extn_value: &[u8],
+    skipped: &mut Vec<String>,
+) -> Vec<AlternateIssuerInfo> {
     let list = OctetString::from_der(extn_value);
     let Some((mut entries, [])) = list
         .as_ref()
         .ok()
         .and_then(|list| split_u16_prefixed(list.as_bytes()))
     else {
-        debug!("ignoring a malformed embedded SCT extension");
+        skipped.push("the embedded SCT extension is malformed".to_string());
         return vec![];
     };
     let mut infos = vec![];
+    // Counted, not noted one by one: a certificate not yet verified can carry any number of them.
+    let mut malformed = 0;
     while !entries.is_empty() {
         let Some((entry, rest)) = split_u16_prefixed(entries) else {
-            debug!("ignoring the rest of an embedded SCT list: malformed entry");
+            skipped.push("the embedded SCT list breaks off within an entry".to_string());
             break;
         };
         if entry.is_empty() {
-            debug!("ignoring an embedded SCT list with an empty entry");
+            skipped.push("the embedded SCT list has an empty entry".to_string());
             return vec![];
         }
-        infos.extend(alternate_issuer_info(entry));
+        match read_entry(entry) {
+            Entry::Alternate(info) => infos.push(info),
+            Entry::Malformed => malformed += 1,
+            Entry::Other => {}
+        }
         entries = rest;
+    }
+    if malformed > 0 {
+        skipped.push(format!("{malformed} alternate(s) did not decode"));
     }
     infos
 }
@@ -259,16 +276,36 @@ fn rebuild(
     alternate.to_der().map_err(|e| e.to_string())
 }
 
-/// Rebuilds the alternate certificates carried by the DER-encoded certificate `outer`, in the order
-/// it carries them, at most [`MAX_ALTERNATES`]. Nothing is verified: neither `outer`'s signature
-/// nor an alternate's.
+/// The alternate certificates of one outer certificate.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct Alternates {
+    /// The alternates rebuilt, each a DER-encoded certificate, in the order the outer certificate
+    /// carries them.
+    pub certificates: Vec<Vec<u8>>,
+    /// Why anything was left out, for a log or a report; the wording may change. Empty when nothing
+    /// was, as for an ordinary certificate.
+    pub skipped: Vec<String>,
+}
+
+impl Alternates {
+    fn none(reason: impl Into<String>) -> Self {
+        Self {
+            certificates: vec![],
+            skipped: vec![reason.into()],
+        }
+    }
+}
+
+/// Rebuilds the alternate certificates carried by the DER-encoded certificate `outer`, at most
+/// [`MAX_ALTERNATES`]. Nothing is verified: neither `outer`'s signature nor an alternate's.
 ///
-/// Empty for a certificate that carries none, that fails the checks of section 5.1, or whose key is
-/// post-quantum, since section 6.1 has relying parties ignore alternates there. An alternate that
-/// cannot be rebuilt is left out. The reason for either is logged at `debug`.
-pub fn alternates(outer: &[u8]) -> Vec<Vec<u8>> {
-    let Ok(outer) = Cert::from_der(outer) else {
-        return vec![];
+/// None are rebuilt from a certificate that fails the checks of section 5.1, or whose key is
+/// post-quantum, since section 6.1 has relying parties ignore alternates there.
+pub fn alternates(outer: &[u8]) -> Alternates {
+    let outer = match Cert::from_der(outer) {
+        Ok(outer) => outer,
+        Err(e) => return Alternates::none(format!("the certificate does not decode: {e}")),
     };
     let tbs = &outer.tbs_certificate;
     let Some((final_extension, outer_extensions)) = tbs
@@ -276,48 +313,57 @@ pub fn alternates(outer: &[u8]) -> Vec<Vec<u8>> {
         .as_deref()
         .and_then(<[Extension]>::split_last)
     else {
-        return vec![];
+        return Alternates::default();
     };
     if final_extension.extn_id != CT_PRECERT_SCTS {
-        return vec![];
+        return Alternates::default();
     }
-    let infos = read_alternate_issuer_infos(final_extension.extn_value.as_bytes());
+    let mut skipped = vec![];
+    let infos = read_alternate_issuer_infos(final_extension.extn_value.as_bytes(), &mut skipped);
     if infos.is_empty() {
-        return vec![];
+        return Alternates {
+            certificates: vec![],
+            skipped,
+        };
     }
 
     let key_algorithm = &tbs.subject_public_key_info.algorithm.oid;
     let refusal = if tbs.version != Version::V3 {
-        Some("it is not v3")
+        Some("the certificate is not v3")
     } else if outer.signature_algorithm != tbs.signature {
-        Some("its two signature algorithm fields differ")
+        Some("the certificate's two signature algorithm fields differ")
     } else if tbs.issuer_unique_id.is_some() || tbs.subject_unique_id.is_some() {
-        Some("it has a unique identifier")
+        Some("the certificate has a unique identifier")
     } else if outer_extensions
         .iter()
         .any(|e| e.extn_id == CT_PRECERT_SCTS)
     {
-        Some("it has more than one embedded SCT extension")
+        Some("the certificate has more than one embedded SCT extension")
     } else if is_post_quantum(key_algorithm) {
-        Some("its key is post-quantum")
+        Some("the certificate's key is post-quantum")
     } else {
         None
     };
     if let Some(refusal) = refusal {
-        debug!("ignoring a certificate's alternates: {refusal}");
-        return vec![];
+        return Alternates::none(refusal);
     }
     if infos.len() > MAX_ALTERNATES {
-        debug!("rebuilding {MAX_ALTERNATES} of {} alternates", infos.len());
+        skipped.push(format!(
+            "only the first {MAX_ALTERNATES} of {} alternates are rebuilt",
+            infos.len()
+        ));
     }
 
-    infos
-        .into_iter()
-        .take(MAX_ALTERNATES)
-        .filter_map(|info| {
-            rebuild(&outer, outer_extensions, info)
-                .inspect_err(|e| debug!("ignoring an alternate certificate: {e}"))
-                .ok()
-        })
-        .collect()
+    let mut certificates = vec![];
+    for info in infos.into_iter().take(MAX_ALTERNATES) {
+        let issuer = info.issuer.to_string();
+        match rebuild(&outer, outer_extensions, info) {
+            Ok(certificate) => certificates.push(certificate),
+            Err(reason) => skipped.push(format!("the alternate from {issuer}: {reason}")),
+        }
+    }
+    Alternates {
+        certificates,
+        skipped,
+    }
 }
