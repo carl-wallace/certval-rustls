@@ -30,6 +30,11 @@ use certval::PkiEnvironment;
 /// usage extension. The certificate identifies the client; what the client may do is the
 /// application's decision, from the certificate rustls hands it.
 ///
+/// The client's certificate is also held to more than RFC 5280 asks, as suits TLS. It must have an
+/// extended key usage extension, it must not be a CA's certificate, and an RSA key in it must be
+/// no shorter than the settings' minimum RSA modulus, 2048 bits unless set otherwise. A
+/// certificate that is itself a trust anchor is held to the last only.
+///
 /// Verification happens inside the handshake, which does not wait: nothing is fetched. TLS
 /// 1.3 lets a client staple an OCSP response, but rustls passes none on, so revocation is checked
 /// with the CRLs given to [`with_crls`](Self::with_crls) and what the environment's CRL sources
@@ -145,7 +150,7 @@ impl ClientCertVerifier for CertvalClientVerifier {
     ) -> Result<ClientCertVerified, rustls::Error> {
         let settings = self.verifier.settings_for(now, ID_KP_CLIENT_AUTH)?;
         self.verifier
-            .validate(&settings, end_entity, intermediates, &[])
+            .validate(&settings, ID_KP_CLIENT_AUTH, end_entity, intermediates, &[])
             .map_err(refused)?;
         Ok(ClientCertVerified::assertion())
     }

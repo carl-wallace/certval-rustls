@@ -16,7 +16,11 @@ try, and the application's own choice of cryptographic providers.
   environment's own intermediates or the ones the peer sent, and validates it under the
   `CertificationPathSettings` given. Nothing the peer sent is added to the environment.
 - Replaces the settings' time of interest with the handshake's time, and requires
-  `id-kp-serverAuth` or `id-kp-clientAuth` of the certificate and permits it across the path.
+  `id-kp-serverAuth` or `id-kp-clientAuth` of the certificate and permits it across the path. The
+  peer's certificate must have the extended key usage extension; one without it is refused.
+- Refuses a CA's certificate presented as the peer's own, and a peer's RSA key shorter than the
+  settings' minimum RSA modulus (2048 bits by default). A certificate that is itself a trust
+  anchor is exempt from this and the extended key usage rule, but not from the key size.
 - Requires digitalSignature of the peer's certificate when it has a key usage extension, beside any
   key usage the settings ask for, since the peer signs the handshake.
 - In a client, matches the server's name against the certificate's subject alternative names:

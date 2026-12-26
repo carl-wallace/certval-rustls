@@ -76,6 +76,7 @@ use certval::CertFile;
 use certval::CertSource;
 use certval::CertVector;
 use certval::CertificationPathSettings;
+use certval::PathValidationStatus;
 use certval::PkiEnvironment;
 use certval::TaSource;
 use certval_rustls::environment_from_trust_anchors;
@@ -87,6 +88,9 @@ const DAY: Duration = Duration::from_secs(86400);
 
 /// A throwaway RSA key, for an end entity whose handshake signature is RSA.
 const RSA_KEY: &[u8] = include_bytes!("examples/rsa2048.p8");
+
+/// A throwaway 1024-bit RSA key, for an end entity whose key is too short.
+const SHORT_RSA_KEY: &[u8] = include_bytes!("examples/rsa1024.p8");
 
 struct Profile {
     issuer: Name,
@@ -472,6 +476,33 @@ fn refused(result: Result<(), rustls::Error>) -> CertificateError {
     }
 }
 
+/// The certval status carried in a refusal that rustls has no kind for.
+fn certval_status(e: CertificateError) -> certval::Error {
+    match e {
+        CertificateError::Other(other) => match other.0.downcast_ref::<Error>() {
+            Some(Error::Certval(e)) => *e,
+            _ => panic!("expected a certval error, got {other:?}"),
+        },
+        other => panic!("expected a certval error, got {other:?}"),
+    }
+}
+
+/// Has `verifier` check `chain` as a server's for `localhost`, with no handshake.
+fn verify_server(
+    verifier: &CertvalServerVerifier,
+    chain: &[CertificateDer<'static>],
+) -> Result<(), rustls::Error> {
+    verifier
+        .verify_server_cert(
+            &chain[0],
+            &chain[1..],
+            &ServerName::try_from("localhost").unwrap(),
+            &[],
+            UnixTime::now(),
+        )
+        .map(|_| ())
+}
+
 const VERSIONS: [&SupportedProtocolVersion; 2] = [&rustls::version::TLS13, &rustls::version::TLS12];
 
 #[test]
@@ -801,6 +832,120 @@ fn server_with_a_client_certificate_is_refused() {
         "localhost",
     ));
     assert_eq!(e, CertificateError::InvalidPurpose);
+}
+
+#[test]
+fn server_without_extended_key_usage_is_refused() {
+    let pki = Hierarchy::new("No Purpose");
+    let server = pki.server_with(|profile| profile.purpose = None);
+    for version in VERSIONS {
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let e = refused(connect(version, verifier, &server, vec![], "localhost"));
+        assert_eq!(e, CertificateError::InvalidPurpose);
+    }
+}
+
+#[test]
+fn ca_certificate_as_server_is_refused() {
+    let pki = Hierarchy::new("CA As Server");
+    let server = pki.server_with(|profile| profile.ca = true);
+    for version in VERSIONS {
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let e = refused(connect(version, verifier, &server, vec![], "localhost"));
+        assert_eq!(
+            certval_status(e),
+            certval::Error::PathValidation(PathValidationStatus::InvalidBasicConstraints)
+        );
+    }
+}
+
+#[test]
+fn server_that_is_a_trust_anchor_is_accepted_as_it_is() {
+    // Self-signed, a CA's certificate and without extended key usage.
+    let key = SigningKey::generate();
+    let name = "CN=Its Own Anchor";
+    let cert = issue(
+        name,
+        &key,
+        name,
+        spki_of(&key),
+        1,
+        valid_now(),
+        true,
+        Some("localhost"),
+        None,
+    );
+    let der = cert.to_der().unwrap();
+    let server = EndEntity {
+        cert,
+        chain: vec![CertificateDer::from(der.clone())],
+        key: PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+            key.to_pkcs8_der().unwrap().as_bytes().to_vec(),
+        )),
+    };
+    for settings in [offline(), CertificationPathSettings::default()] {
+        let pe = environment_from_trust_anchors([der.clone()]).unwrap();
+        let verifier = CertvalServerVerifier::new(Arc::new(pe), settings);
+        let tls13 = &rustls::version::TLS13;
+        connect(tls13, verifier, &server, vec![], "localhost").unwrap();
+    }
+}
+
+#[test]
+fn server_with_a_short_rsa_key_is_refused() {
+    let pki = Hierarchy::new("Short Key");
+    let key = rsa::PrivateKey::from_pkcs8_der(SHORT_RSA_KEY).unwrap();
+    let spki = rsa::pkcs8::EncodePublicKey::to_public_key_der(&key.to_public_key()).unwrap();
+    let spki = SubjectPublicKeyInfoOwned::from_der(spki.as_bytes()).unwrap();
+    let server = pki.end_entity_with(
+        14,
+        spki,
+        SHORT_RSA_KEY.to_vec(),
+        valid_now(),
+        Some("localhost"),
+        ID_KP_SERVER_AUTH,
+    );
+    // No handshake: ring does not sign with a key this short.
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
+    let e = refused(verify_server(&verifier, &server.chain));
+    assert_eq!(
+        certval_status(e),
+        certval::Error::PathValidation(PathValidationStatus::InsufficientKeySize)
+    );
+
+    // The minimum is the settings'.
+    let mut lenient = offline();
+    lenient.set_min_rsa_modulus_bits(1024);
+    let verifier = CertvalServerVerifier::new(pki.environment(), lenient);
+    verify_server(&verifier, &server.chain).unwrap();
+}
+
+#[test]
+fn client_without_extended_key_usage_or_with_a_ca_certificate_is_refused() {
+    let pki = Hierarchy::new("Client Rules");
+    let server = pki.server();
+    let tls13 = &rustls::version::TLS13;
+    let run = |client: &EndEntity| {
+        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let verifier = CertvalClientVerifier::new(pki.environment(), offline()).unwrap();
+        handshake(
+            client_config(tls13, Arc::new(server_verifier), Some(client)),
+            server_config(tls13, &server, Some(Arc::new(verifier)), vec![]),
+            "localhost",
+        )
+    };
+
+    let no_purpose = pki.server_with(|profile| profile.purpose = None);
+    assert_eq!(refused(run(&no_purpose)), CertificateError::InvalidPurpose);
+
+    let ca = pki.server_with(|profile| {
+        profile.ca = true;
+        profile.purpose = Some(ID_KP_CLIENT_AUTH);
+    });
+    assert_eq!(
+        certval_status(refused(run(&ca))),
+        certval::Error::PathValidation(PathValidationStatus::InvalidBasicConstraints)
+    );
 }
 
 #[test]

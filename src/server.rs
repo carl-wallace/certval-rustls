@@ -34,6 +34,11 @@ use certval::PkiEnvironment;
 /// alternative names, `id-kp-serverAuth` is required of the certificate and permitted across the
 /// path, and digitalSignature is required of the certificate when it has a key usage extension.
 ///
+/// The server's certificate is also held to more than RFC 5280 asks, as suits TLS. It must have an
+/// extended key usage extension, it must not be a CA's certificate, and an RSA key in it must be
+/// no shorter than the settings' minimum RSA modulus, 2048 bits unless set otherwise. A
+/// certificate that is itself a trust anchor is held to the last only.
+///
 /// Verification happens inside the handshake, which does not wait: nothing is fetched. Revocation
 /// is checked with the OCSP response the server stapled, the CRLs given to
 /// [`with_crls`](Self::with_crls), and what the environment's CRL sources hold. rustls passes on
@@ -133,8 +138,13 @@ impl ServerCertVerifier for CertvalServerVerifier {
     ) -> Result<ServerCertVerified, rustls::Error> {
         let settings = self.verifier.settings_for(now, ID_KP_SERVER_AUTH)?;
         let validate = |certificate: &[u8]| {
-            self.verifier
-                .validate(&settings, certificate, intermediates, ocsp_response)
+            self.verifier.validate(
+                &settings,
+                ID_KP_SERVER_AUTH,
+                certificate,
+                intermediates,
+                ocsp_response,
+            )
         };
         let validated = validate(end_entity);
         #[cfg(feature = "turducken")]
