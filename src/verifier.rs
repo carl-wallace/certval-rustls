@@ -90,6 +90,7 @@ pub(crate) struct Verifier {
     pub(crate) settings: CertificationPathSettings,
     pub(crate) crls: Vec<Vec<u8>>,
     pub(crate) schemes: Vec<SignatureScheme>,
+    pub(crate) signature_budget: usize,
 }
 
 impl fmt::Debug for Verifier {
@@ -99,6 +100,7 @@ impl fmt::Debug for Verifier {
             .field("settings", &self.settings)
             .field("crls", &self.crls.len())
             .field("schemes", &self.schemes)
+            .field("signature_budget", &self.signature_budget)
             .finish()
     }
 }
@@ -110,6 +112,7 @@ impl Verifier {
             settings,
             crls: vec![],
             schemes: signature::default_signature_schemes(),
+            signature_budget: path::DEFAULT_SIGNATURE_BUDGET,
         }
     }
 
@@ -155,6 +158,7 @@ impl Verifier {
             intermediates,
             &self.crls,
             ocsp_response,
+            self.signature_budget,
         )?;
         check_end_entity(&self.pe, settings, &target, purpose)?;
         Ok(target)

@@ -709,6 +709,9 @@ fn count_verifications(pe: Arc<PkiEnvironment>) -> (PkiEnvironment, Arc<AtomicUs
     let verifications = Arc::new(AtomicUsize::new(0));
     let counter = verifications.clone();
     let mut pe = Arc::into_inner(pe).unwrap();
+    // Both are put back below; left in place, the path validator would be there twice, and a path
+    // that fails would be validated twice.
+    pe.clear_validate_path_callbacks();
     pe.clear_verify_signature_message_callbacks();
     pe.add_verify_signature_message_callback(
         move |_: &PkiEnvironment,
@@ -746,6 +749,82 @@ fn each_certificate_signature_is_verified_once() {
         assert_eq!(verifications.load(Ordering::Relaxed), 2);
         server.chain.push(server.chain[1].clone());
     }
+}
+
+#[test]
+fn a_peer_cannot_spend_more_than_the_signature_budget() {
+    let pki = Hierarchy::new("Budget");
+    let root_name = pki.root.tbs_certificate().subject().to_string();
+    // An end entity under a made-up CA, sent with certificates that all bear that CA's name and
+    // key and name the trusted root as issuer: each is a path to try, and none is the root's.
+    let key = SigningKey::generate();
+    let end_entity = issue(
+        "CN=Made Up CA",
+        &key,
+        "CN=End Entity",
+        spki_of(&key),
+        50,
+        valid_now(),
+        false,
+        Some("localhost"),
+        Some(ID_KP_SERVER_AUTH),
+    );
+    let mut chain = vec![CertificateDer::from(end_entity.to_der().unwrap())];
+    for serial in 0..170 {
+        let fake = issue(
+            &root_name,
+            &key,
+            "CN=Made Up CA",
+            spki_of(&key),
+            100 + serial,
+            valid_now(),
+            true,
+            None,
+            None,
+        );
+        chain.push(CertificateDer::from(fake.to_der().unwrap()));
+    }
+    // 65 certificates in all, then all 171, which is about what one handshake message holds.
+    for sent in [65, chain.len()] {
+        let (pe, verifications) = count_verifications(pki.environment());
+        let verifier = CertvalServerVerifier::new(Arc::new(pe), offline());
+        let e = refused(verify_server(&verifier, &chain[..sent]));
+        assert_eq!(
+            certval_status(e),
+            certval::Error::PathValidation(PathValidationStatus::ProcessingLimitExceeded)
+        );
+        let spent = verifications.load(Ordering::Relaxed);
+        assert!(spent <= certval_rustls::DEFAULT_SIGNATURE_BUDGET, "{spent}");
+    }
+}
+
+#[test]
+fn the_signature_budget_is_the_verifiers_to_set() {
+    let pki = Hierarchy::new("Set Budget");
+    let server = pki.server();
+    // The end entity's signature and the intermediate's.
+    let verifier =
+        CertvalServerVerifier::new(pki.environment(), offline()).with_signature_budget(2);
+    verify_server(&verifier, &server.chain).unwrap();
+    let verifier =
+        CertvalServerVerifier::new(pki.environment(), offline()).with_signature_budget(1);
+    let e = refused(verify_server(&verifier, &server.chain));
+    assert_eq!(
+        certval_status(e),
+        certval::Error::PathValidation(PathValidationStatus::ProcessingLimitExceeded)
+    );
+
+    let client = pki.client();
+    let verifier = CertvalClientVerifier::new(pki.environment(), offline())
+        .unwrap()
+        .with_signature_budget(1);
+    let e = verifier
+        .verify_client_cert(&client.chain[0], &client.chain[1..], UnixTime::now())
+        .unwrap_err();
+    assert_eq!(
+        certval_status(refused(Err(e))),
+        certval::Error::PathValidation(PathValidationStatus::ProcessingLimitExceeded)
+    );
 }
 
 #[test]

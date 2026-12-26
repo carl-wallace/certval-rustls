@@ -21,11 +21,36 @@ use certval::Stapler;
 use certval::StopAt;
 use certval::EXTS_OF_INTEREST;
 
-/// The most issuer candidates examined while preparing paths through a peer's certificates.
-const MAX_PREPARED_CANDIDATES: usize = 64;
+/// The signature verifications a verifier allows, unless told otherwise, while it seeks a path
+/// through the certificates a peer sent.
+pub const DEFAULT_SIGNATURE_BUDGET: usize = 100;
 
 /// The longest chain of intermediates path preparation follows.
 const MAX_PREPARED_INTERMEDIATES: usize = 8;
+
+/// The signature verifications still allowed while a path is sought through a peer's certificates,
+/// which the peer chooses and can shape to cost as many as it is given.
+struct SignatureBudget {
+    /// `None` once more was asked for than remained, so that something was left undone. A budget
+    /// spent to the last verification with nothing refused is `Some(0)`.
+    remaining: Option<usize>,
+}
+
+impl SignatureBudget {
+    fn new(verifications: usize) -> Self {
+        Self {
+            remaining: Some(verifications),
+        }
+    }
+
+    /// Takes `verifications` from the budget. `false` when fewer remain, and from then on.
+    fn take(&mut self, verifications: usize) -> bool {
+        self.remaining = self
+            .remaining
+            .and_then(|remaining| remaining.checked_sub(verifications));
+        self.remaining.is_some()
+    }
+}
 
 /// Decodes the certificate in `der` and parses the extensions path validation reads.
 pub(crate) fn pdv_certificate(der: &[u8]) -> certval::Result<PDVCertificate> {
@@ -70,8 +95,8 @@ fn signed_by(pe: &PkiEnvironment, cert: &PDVCertificate, issuer: &PDVCertificate
 /// `candidates` and the `PkiEnvironment`'s intermediates. Where several certificates bear the
 /// issuer's name, only one whose key verifies the certificate below it is followed; a sole one is
 /// followed as it is, since validating the path verifies every signature in it. `chain` holds the
-/// certificates above the target so far; each path found is pushed to `paths`. `budget` is the
-/// number of candidates still to be examined; the walk stops when it reaches zero.
+/// certificates above the target so far; each path found is pushed to `paths`. Each signature
+/// verified to choose among issuers is taken from `budget`; the walk stops when none remain.
 fn prepare_paths(
     pe: &PkiEnvironment,
     target: &PDVCertificate,
@@ -79,7 +104,7 @@ fn prepare_paths(
     candidates: &[PDVCertificate],
     chain: &mut Vec<PDVCertificate>,
     paths: &mut Vec<CertificationPath>,
-    budget: &mut usize,
+    budget: &mut SignatureBudget,
 ) {
     if let Ok(anchor) = pe.get_trust_anchor_for_target(current) {
         // The chain runs from the target's issuer upward; a path's intermediates run from the one
@@ -111,13 +136,14 @@ fn prepare_paths(
     }
     let sole_issuer = issuers.len() == 1;
     for next in issuers {
-        if *budget == 0 {
-            debug!("path preparation stopped after {MAX_PREPARED_CANDIDATES} issuer candidates");
-            return;
-        }
-        *budget -= 1;
-        if !sole_issuer && !signed_by(pe, current, next) {
-            continue;
+        if !sole_issuer {
+            if !budget.take(1) {
+                debug!("path preparation stopped: the signature budget is spent");
+                return;
+            }
+            if !signed_by(pe, current, next) {
+                continue;
+            }
         }
         chain.push(next.clone());
         prepare_paths(pe, target, next, candidates, chain, paths, budget);
@@ -135,6 +161,12 @@ fn prepare_paths(
 /// Revocation is checked as `settings` ask, with what is at hand: `crls`, the stapled
 /// `ocsp_response` when there is one, and whatever the environment's CRL sources and caches hold.
 /// Nothing is fetched.
+///
+/// The paths through `intermediates` may cost `signature_budget` signature verifications between
+/// them: one for each issuer examined where several bear a name, and one for each certificate of a
+/// path validated, charged before it is validated. When that is spent with no valid path found,
+/// the error is `ProcessingLimitExceeded`. The first attempt, through the environment's own
+/// sources, is not counted, nor are the signatures on revocation data.
 pub(crate) fn validate(
     pe: &PkiEnvironment,
     settings: &CertificationPathSettings,
@@ -142,6 +174,7 @@ pub(crate) fn validate(
     intermediates: &[CertificateDer<'_>],
     crls: &[Vec<u8>],
     ocsp_response: &[u8],
+    signature_budget: usize,
 ) -> certval::Result<CertificationPathResults> {
     let ocsp_responses: Vec<Vec<u8>> = match ocsp_response.is_empty() {
         true => vec![],
@@ -170,7 +203,7 @@ pub(crate) fn validate(
         })
         .collect();
     let mut prepared = vec![];
-    let mut budget = MAX_PREPARED_CANDIDATES;
+    let mut budget = SignatureBudget::new(signature_budget);
     prepare_paths(
         pe,
         target,
@@ -181,12 +214,21 @@ pub(crate) fn validate(
         &mut budget,
     );
     for mut path in prepared {
+        if !budget.take(path.intermediates.len() + 1) {
+            break;
+        }
         stapler.staple(&mut path);
         let (_, results, outcome) = validate_one_path_local(pe, settings, &path);
         match outcome {
             Ok(()) => return Ok(results),
             Err(e) => last_failure = e,
         }
+    }
+    if budget.remaining.is_none() {
+        debug!("no valid path found within {signature_budget} signature verifications");
+        return Err(certval::Error::PathValidation(
+            PathValidationStatus::ProcessingLimitExceeded,
+        ));
     }
     Err(last_failure)
 }

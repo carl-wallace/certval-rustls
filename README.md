@@ -26,6 +26,8 @@ try, and the application's own choice of cryptographic providers.
 - In a client, matches the server's name against the certificate's subject alternative names:
   DNS names, with a wildcard only as the whole leftmost label, and IP addresses. The subject's
   common name is not consulted.
+- Spends at most a budget of signature verifications, 100 unless set with `with_signature_budget`,
+  on the certificates the peer sent, since the peer chooses them.
 - Verifies signatures, on certificates and on the handshake, through the environment's registered
   providers. The rustls `CryptoProvider` the application chose does the rest of the handshake.
 

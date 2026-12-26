@@ -112,6 +112,22 @@ impl CertvalServerVerifier {
         self
     }
 
+    /// The signature verifications allowed while a path is sought through the certificates the
+    /// server sent, in place of [`DEFAULT_SIGNATURE_BUDGET`](crate::DEFAULT_SIGNATURE_BUDGET). The
+    /// peer chooses those certificates, and can shape them to cost as many verifications as it is
+    /// given. When the budget is spent with no valid path found, the certificate is refused with
+    /// certval's `ProcessingLimitExceeded`.
+    ///
+    /// One is taken for each issuer examined where several certificates bear the issuer's name,
+    /// and one for each certificate of a path before it is validated. A path through the
+    /// environment's own intermediates is tried first and is not counted, nor are the signatures
+    /// on revocation data. A hierarchy with many certificates under one name, as around a bridge,
+    /// may need more than the default.
+    pub fn with_signature_budget(mut self, verifications: usize) -> Self {
+        self.verifier.signature_budget = verifications;
+        self
+    }
+
     /// Also tries the alternate certificates embedded in a server's certificate, which are
     /// otherwise ignored. **Experimental**, as [`turducken`](crate::turducken) is.
     ///
