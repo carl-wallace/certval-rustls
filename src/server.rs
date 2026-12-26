@@ -1,0 +1,146 @@
+//! Verifying a server's certificate in a client.
+
+use std::sync::Arc;
+
+use log::warn;
+use rustls::client::danger::HandshakeSignatureValid;
+use rustls::client::danger::ServerCertVerified;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::ServerName;
+use rustls::pki_types::UnixTime;
+use rustls::CertificateError;
+use rustls::DigitallySignedStruct;
+use rustls::SignatureScheme;
+
+use const_oid::db::rfc5280::ID_KP_SERVER_AUTH;
+
+use crate::name;
+use crate::verifier::Verifier;
+use certval::CertificationPathSettings;
+use certval::PkiEnvironment;
+
+/// A rustls `ServerCertVerifier` that validates the server's certificate with certval.
+///
+/// A path is built from the server's certificate to a trust anchor of the `PkiEnvironment`, through
+/// the environment's own intermediates or the ones the server sent, and validated as RFC 5280
+/// describes under the settings given: certificate policies, name constraints, and revocation when
+/// the settings ask for it. The server's name is then matched against the certificate's subject
+/// alternative names, `id-kp-serverAuth` is required of the certificate and permitted across the
+/// path, and digitalSignature is required of the certificate when it has a key usage extension.
+///
+/// Verification happens inside the handshake, which does not wait: nothing is fetched. Revocation
+/// is checked with the OCSP response the server stapled, the CRLs given to
+/// [`with_crls`](Self::with_crls), and what the environment's CRL sources hold. rustls passes on
+/// the response for the server's own certificate only, so an intermediate's status comes from a CRL
+/// even when the server staples. With revocation checking on and none of those covering a
+/// certificate, the handshake fails; that is `set_check_revocation_status`'s meaning, and an
+/// application that wants otherwise turns it off.
+///
+/// Signatures, on certificates and on the handshake alike, are verified by the environment's
+/// registered providers.
+///
+/// # Example
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use certval::{CertificationPathSettings, PkiEnvironment};
+/// use certval_rustls::CertvalServerVerifier;
+///
+/// # fn example(provider: Arc<rustls::crypto::CryptoProvider>) -> Result<(), rustls::Error> {
+/// // An environment with certval's software and the application's trust anchors, e.g. from a
+/// // certval-stores crate through `prepare_certval_environment`.
+/// let mut pe = PkiEnvironment::default();
+/// pe.populate_5280_pki_environment();
+///
+/// let mut settings = CertificationPathSettings::default();
+/// settings.set_check_revocation_status(false);
+///
+/// let verifier = CertvalServerVerifier::new(Arc::new(pe), settings);
+/// let config = rustls::ClientConfig::builder_with_provider(provider)
+///     .with_safe_default_protocol_versions()?
+///     .dangerous()
+///     .with_custom_certificate_verifier(Arc::new(verifier))
+///     .with_no_client_auth();
+/// # let _ = config;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+pub struct CertvalServerVerifier {
+    verifier: Verifier,
+}
+
+impl CertvalServerVerifier {
+    /// A verifier that validates with `pe` under `settings`. The time of interest in `settings` is
+    /// replaced by the handshake's time, and its extended key usage by `id-kp-serverAuth`;
+    /// digitalSignature is added to its key usage.
+    pub fn new(pe: Arc<PkiEnvironment>, settings: CertificationPathSettings) -> Self {
+        Self {
+            verifier: Verifier::new(pe, settings),
+        }
+    }
+
+    /// DER-encoded CRLs to check revocation with, beside a stapled OCSP response. They are read at
+    /// each handshake, so this suits CRLs of modest size; a large CRL belongs in a CRL source
+    /// registered on the `PkiEnvironment`, which reads it once.
+    pub fn with_crls(mut self, crls: Vec<Vec<u8>>) -> Self {
+        self.verifier.crls = crls;
+        self
+    }
+
+    /// The handshake signature schemes to offer, in order of preference, in place of
+    /// [`default_signature_schemes`](crate::default_signature_schemes): for an environment whose
+    /// providers verify more, or fewer, algorithms than this build's certval software.
+    pub fn with_signature_schemes(mut self, schemes: Vec<SignatureScheme>) -> Self {
+        self.verifier.schemes = schemes;
+        self
+    }
+}
+
+impl ServerCertVerifier for CertvalServerVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let cert = self.verifier.validate(
+            end_entity,
+            intermediates,
+            ocsp_response,
+            now,
+            ID_KP_SERVER_AUTH,
+        )?;
+        if !name::is_valid_for(&cert, server_name) {
+            warn!("certificate refused for {server_name:?}: none of its names matches");
+            return Err(CertificateError::NotValidForName.into());
+        }
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.verifier.verify_signature(message, cert, dss, false)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.verifier.verify_signature(message, cert, dss, true)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.verifier.schemes.clone()
+    }
+}

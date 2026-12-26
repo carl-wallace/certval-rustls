@@ -1,0 +1,55 @@
+[package]
+name = "certval-rustls"
+version = "0.1.0-rc.1"
+description = """
+Certificate verifiers for rustls backed by certval: RFC 5280 path building and validation, with
+certificate policies, name constraints and revocation, for the server's certificate in a client and
+for client certificates in a server.
+"""
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/carl-wallace/certval-rustls"
+categories = ["cryptography", "network-programming"]
+keywords = ["rustls", "tls", "x509", "pkix", "certval"]
+readme = "README.md"
+include = ["src/**/*.rs", "README.md", "CHANGELOG.md", "LICENSE-APACHE", "LICENSE-MIT"]
+
+[features]
+# certval's software RSA signature verification, for RSA-signed certificates and handshakes when no
+# provider in the PkiEnvironment verifies RSA. Off by default, so that the application decides
+# which algorithms certval's software offers. Each of these also adds its schemes to the ones a
+# verifier offers by default.
+rsa = ["certval/rsa"]
+# certval's software Ed25519 signature verification.
+eddsa = ["certval/eddsa"]
+# certval's software ML-DSA and SLH-DSA signature verification.
+pqc = ["certval/pqc"]
+
+[dependencies]
+certval = { version = "0.2.0-rc.6", default-features = false, features = ["std", "revocation"] }
+const-oid = { version = "0.10", default-features = false, features = ["db"] }
+der = { version = "0.8", default-features = false, features = ["alloc", "oid"] }
+log = "0.4"
+# RSASSA-PSS parameters, for the rsa_pss_rsae signature schemes.
+pkcs1 = { version = "0.8", default-features = false, features = ["alloc"] }
+# No cryptographic provider is asked of rustls here: the application chooses one for the handshake,
+# and certificate and handshake signatures are verified through the PkiEnvironment.
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+# The digests' object identifiers, which the RSASSA-PSS parameters name; nothing is hashed with it.
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }
+spki = { version = "0.8", default-features = false, features = ["alloc"] }
+x509-cert = { version = "0.3", default-features = false }
+
+[dev-dependencies]
+certval = { version = "0.2.0-rc.6", default-features = false, features = ["std", "revocation", "rsa"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+rand_core = "0.10"
+rsa = { version = "0.10", features = ["encoding"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "ring", "tls12"] }
+sha1 = "0.11"
+# The name matching here is checked against webpki's.
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
+x509-cert = { version = "0.3.2", features = ["builder", "std"] }
+x509-ocsp = { version = "0.3.0-rc.1", features = ["builder", "std"] }
