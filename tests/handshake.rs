@@ -20,6 +20,7 @@ use rustls::server::danger::ClientCertVerifier;
 use rustls::CertificateError;
 use rustls::ClientConfig;
 use rustls::ClientConnection;
+use rustls::DistinguishedName;
 use rustls::ServerConfig;
 use rustls::ServerConnection;
 use rustls::SupportedProtocolVersion;
@@ -704,6 +705,57 @@ fn issuer_is_found_among_several_with_its_name() {
     .unwrap();
 }
 
+#[test]
+fn a_root_given_a_new_key_under_its_name_is_reached_through_its_rollover_certificate() {
+    let pki = Hierarchy::new("Rollover");
+    let root_name = pki.root.tbs_certificate().subject().to_string();
+    let ca_name = pki.ca.tbs_certificate().subject().to_string();
+    // The root's new key, certified by its old one, which alone is trusted: subject and issuer are
+    // both the root's name.
+    let new_root_key = SigningKey::generate();
+    let rollover = issue(
+        &root_name,
+        &pki.root_key,
+        &root_name,
+        spki_of(&new_root_key),
+        3,
+        valid_now(),
+        true,
+        None,
+        None,
+    );
+    let ca_key = SigningKey::generate();
+    let ca = issue(
+        &root_name,
+        &new_root_key,
+        &ca_name,
+        spki_of(&ca_key),
+        4,
+        valid_now(),
+        true,
+        None,
+        None,
+    );
+    let server = issue(
+        &ca_name,
+        &ca_key,
+        "CN=Server",
+        spki_of(&SigningKey::generate()),
+        5,
+        valid_now(),
+        false,
+        Some("localhost"),
+        Some(ID_KP_SERVER_AUTH),
+    );
+    let der = |cert: &Certificate| CertificateDer::from(cert.to_der().unwrap());
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
+    verify_server(&verifier, &[der(&server), der(&ca), der(&rollover)]).unwrap();
+
+    // Without the rollover certificate nothing joins the new key to the trusted one.
+    let refused = verify_server(&verifier, &[der(&server), der(&ca)]);
+    assert!(refused.is_err(), "{refused:?}");
+}
+
 /// Adds to `pe` a count of the signatures it is asked to verify, leaving each to certval's software.
 fn count_verifications(pe: Arc<PkiEnvironment>) -> (PkiEnvironment, Arc<AtomicUsize>) {
     let verifications = Arc::new(AtomicUsize::new(0));
@@ -756,7 +808,7 @@ fn a_peer_cannot_spend_more_than_the_signature_budget() {
     let pki = Hierarchy::new("Budget");
     let root_name = pki.root.tbs_certificate().subject().to_string();
     // An end entity under a made-up CA, sent with certificates that all bear that CA's name and
-    // key and name the trusted root as issuer: each is a path to try, and none is the root's.
+    // key and name the trusted root as issuer: each is an issuer to try, and none is the root's.
     let key = SigningKey::generate();
     let end_entity = issue(
         "CN=Made Up CA",
@@ -784,18 +836,26 @@ fn a_peer_cannot_spend_more_than_the_signature_budget() {
         );
         chain.push(CertificateDer::from(fake.to_der().unwrap()));
     }
-    // 65 certificates in all, then all 171, which is about what one handshake message holds.
-    for sent in [65, chain.len()] {
-        let (pe, verifications) = count_verifications(pki.environment());
-        let verifier = CertvalServerVerifier::new(Arc::new(pe), offline());
-        let e = refused(verify_server(&verifier, &chain[..sent]));
-        assert_eq!(
-            certval_status(e),
-            certval::Error::PathValidation(PathValidationStatus::ProcessingLimitExceeded)
-        );
-        let spent = verifications.load(Ordering::Relaxed);
-        assert!(spent <= certval_rustls::DEFAULT_SIGNATURE_BUDGET, "{spent}");
-    }
+    // 65 certificates in all: each made-up CA is tried as the end entity's issuer, within the
+    // budget, and none leads to the root, whose key identifier is not the one they name.
+    let (pe, verifications) = count_verifications(pki.environment());
+    let verifier = CertvalServerVerifier::new(Arc::new(pe), offline());
+    let e = refused(verify_server(&verifier, &chain[..65]));
+    assert_eq!(e, CertificateError::UnknownIssuer);
+    assert_eq!(verifications.load(Ordering::Relaxed), 64);
+
+    // All 171, which is about what one handshake message holds: the budget is spent first.
+    let (pe, verifications) = count_verifications(pki.environment());
+    let verifier = CertvalServerVerifier::new(Arc::new(pe), offline());
+    let e = refused(verify_server(&verifier, &chain));
+    assert_eq!(
+        certval_status(e),
+        certval::Error::PathValidation(PathValidationStatus::ProcessingLimitExceeded)
+    );
+    assert_eq!(
+        verifications.load(Ordering::Relaxed),
+        certval_rustls::DEFAULT_SIGNATURE_BUDGET
+    );
 }
 
 #[test]
@@ -1084,6 +1144,79 @@ fn revocation_is_checked_with_what_is_at_hand() {
     assert_eq!(e, CertificateError::Revoked);
 }
 
+/// A client verifier over `pki`'s root as trust anchor and `intermediates` as the environment's own.
+fn client_verifier_holding(
+    pki: &Hierarchy,
+    intermediates: &[&Certificate],
+) -> CertvalClientVerifier {
+    let mut pe = Arc::into_inner(pki.environment()).unwrap();
+    let settings = CertificationPathSettings::default();
+    let mut source = CertSource::new();
+    for (i, intermediate) in intermediates.iter().enumerate() {
+        source.push(CertFile {
+            filename: format!("intermediate {i}"),
+            bytes: intermediate.to_der().unwrap(),
+        });
+    }
+    source.initialize(&settings).unwrap();
+    pe.set_certificate_source(source);
+    CertvalClientVerifier::new(Arc::new(pe), offline()).unwrap()
+}
+
+#[test]
+fn clients_are_hinted_the_cas_that_issue_their_certificates() {
+    let pki = Hierarchy::new("Hints");
+    let ca_name = pki.ca.tbs_certificate().subject().to_string();
+    let issuing_ca = |serial: u32| {
+        issue(
+            &ca_name,
+            &pki.ca_key,
+            &format!("CN=Hints Issuing CA {serial}"),
+            spki_of(&SigningKey::generate()),
+            serial,
+            valid_now(),
+            true,
+            None,
+            None,
+        )
+    };
+    let subject = |cert: &Certificate| cert.tbs_certificate().subject().to_der().unwrap();
+    // The names a verifier hints, each as its encoding.
+    let hinted = |verifier: &CertvalClientVerifier| -> Vec<Vec<u8>> {
+        let names = verifier.root_hint_subjects().iter();
+        names.map(|name| name.as_ref().to_vec()).collect()
+    };
+
+    // With trust anchors alone there is no such CA to name: a trust anchor is never named.
+    let verifier = client_verifier_holding(&pki, &[]);
+    assert!(verifier.root_hint_subjects().is_empty());
+
+    // The CA under the root is the lowest the environment holds.
+    let verifier = client_verifier_holding(&pki, &[&pki.ca]);
+    assert_eq!(hinted(&verifier), [subject(&pki.ca)]);
+
+    // Unless the application would have none sent, or others.
+    let verifier = verifier.with_root_hint_subjects(vec![]);
+    assert!(verifier.root_hint_subjects().is_empty());
+    let other = DistinguishedName::from(subject(&pki.root));
+    let verifier = verifier.with_root_hint_subjects(vec![other]);
+    assert_eq!(hinted(&verifier), [subject(&pki.root)]);
+
+    // With CAs beneath it, they are named and it is not.
+    let issuing_cas: Vec<Certificate> = (0..51).map(|i| issuing_ca(200 + i)).collect();
+    let mut held: Vec<&Certificate> = vec![&pki.ca];
+    held.extend(&issuing_cas[..50]);
+    let verifier = client_verifier_holding(&pki, &held);
+    let mut expected: Vec<Vec<u8>> = issuing_cas[..50].iter().map(subject).collect();
+    expected.sort();
+    assert_eq!(hinted(&verifier), expected);
+
+    // More than 50 is no help to a client, and none are named.
+    held.push(&issuing_cas[50]);
+    let verifier = client_verifier_holding(&pki, &held);
+    assert!(verifier.root_hint_subjects().is_empty());
+}
+
 #[test]
 fn client_certificate_is_accepted() {
     let pki = Hierarchy::new("Mutual");
@@ -1091,7 +1224,6 @@ fn client_certificate_is_accepted() {
     for version in VERSIONS {
         let server_verifier = CertvalServerVerifier::new(pki.environment(), offline());
         let client_verifier = CertvalClientVerifier::new(pki.environment(), offline()).unwrap();
-        assert_eq!(client_verifier.root_hint_subjects().len(), 1);
         handshake(
             client_config(version, Arc::new(server_verifier), Some(&client)),
             server_config(version, &server, Some(Arc::new(client_verifier)), vec![]),

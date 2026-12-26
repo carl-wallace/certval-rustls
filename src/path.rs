@@ -3,7 +3,10 @@
 use log::debug;
 use rustls::pki_types::CertificateDer;
 
+use const_oid::db::rfc5280::ID_CE_AUTHORITY_KEY_IDENTIFIER;
+use const_oid::db::rfc5280::ID_CE_SUBJECT_KEY_IDENTIFIER;
 use der::Decode;
+use x509_cert::anchor::TrustAnchorChoice;
 
 use certval::build_and_validate_local;
 use certval::validate_one_path_local;
@@ -14,6 +17,8 @@ use certval::CertificationPathSettings;
 use certval::DeferDecodeSigned;
 use certval::ExtensionProcessing;
 use certval::PDVCertificate;
+use certval::PDVExtension;
+use certval::PDVTrustAnchorChoice;
 use certval::PathValidationStatus;
 use certval::PkiEnvironment;
 use certval::StapledRevocationData;
@@ -91,6 +96,31 @@ fn signed_by(pe: &PkiEnvironment, cert: &PDVCertificate, issuer: &PDVCertificate
     .is_ok()
 }
 
+/// Whether `cert` names its issuer's key by an identifier other than `anchor`'s, so that `anchor`
+/// was found for it by name alone and holds another key. `false` when either has no identifier.
+fn key_identifiers_differ(cert: &PDVCertificate, anchor: &PDVTrustAnchorChoice) -> bool {
+    let authority_key_identifier = match cert.get_extension(&ID_CE_AUTHORITY_KEY_IDENTIFIER) {
+        Ok(Some(PDVExtension::AuthorityKeyIdentifier(authority))) => {
+            authority.key_identifier.as_ref()
+        }
+        _ => None,
+    };
+    let anchor_key_identifier = match anchor.decoded() {
+        TrustAnchorChoice::Certificate(_) => {
+            match anchor.get_extension(&ID_CE_SUBJECT_KEY_IDENTIFIER) {
+                Ok(Some(PDVExtension::SubjectKeyIdentifier(subject))) => Some(&subject.0),
+                _ => None,
+            }
+        }
+        TrustAnchorChoice::TaInfo(info) => Some(&info.key_id),
+        _ => None,
+    };
+    match (authority_key_identifier, anchor_key_identifier) {
+        (Some(named), Some(held)) => named.as_bytes() != held.as_bytes(),
+        _ => false,
+    }
+}
+
 /// Prepares the paths from `current` up to a trust anchor, following issuer names through
 /// `candidates` and the `PkiEnvironment`'s intermediates. Where several certificates bear the
 /// issuer's name, only one whose key verifies the certificate below it is followed; a sole one is
@@ -106,7 +136,14 @@ fn prepare_paths(
     paths: &mut Vec<CertificationPath>,
     budget: &mut SignatureBudget,
 ) {
-    if let Ok(anchor) = pe.get_trust_anchor_for_target(current) {
+    // An anchor is found by the issuer's name where none has the key identifier `current` names.
+    // One with another identifier holds another key, as when a root is given a new key under its
+    // old name, and no path is made to it: the issuer is sought among the certificates instead.
+    let anchor = pe
+        .get_trust_anchor_for_target(current)
+        .ok()
+        .filter(|anchor| !key_identifiers_differ(current, anchor));
+    if let Some(anchor) = anchor {
         // The chain runs from the target's issuer upward; a path's intermediates run from the one
         // the anchor issued down.
         let intermediates = chain.iter().rev().cloned().collect();

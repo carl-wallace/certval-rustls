@@ -1,5 +1,6 @@
 //! Verifying client certificates in a server.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use rustls::client::danger::HandshakeSignatureValid;
@@ -20,6 +21,45 @@ use crate::verifier::Verifier;
 use certval::get_trust_anchor_name;
 use certval::CertificationPathSettings;
 use certval::PkiEnvironment;
+
+/// The most CAs named to clients as hints; with more to name, none are.
+const MAX_HINTED_CAS: usize = 50;
+
+/// The names of the CAs in `pe` that issue clients' certificates, for clients to choose a
+/// certificate by: the subjects of its intermediates under which it holds no other CA's
+/// certificate. A trust anchor is never named. Empty when there are more than
+/// [`MAX_HINTED_CAS`], a list too long to be of use to a client.
+fn leaf_ca_names(pe: &PkiEnvironment) -> Vec<DistinguishedName> {
+    let intermediates = pe.get_intermediates().unwrap_or_default();
+    let names = |cert: &certval::PDVCertificate| {
+        let tbs = cert.decoded().tbs_certificate();
+        Some((tbs.subject().to_der().ok()?, tbs.issuer().to_der().ok()?))
+    };
+    // Names with a CA beneath them, compared by encoding. A self-issued certificate, as for a new
+    // key under an old name, puts no CA beneath its name.
+    let mut issuers: BTreeSet<Vec<u8>> = intermediates
+        .iter()
+        .filter_map(|cert| names(cert))
+        .filter(|(subject, issuer)| subject != issuer)
+        .map(|(_, issuer)| issuer)
+        .collect();
+    let anchors = pe.get_trust_anchors();
+    issuers.extend(
+        anchors
+            .iter()
+            .filter_map(|anchor| get_trust_anchor_name(anchor.decoded()).ok()?.to_der().ok()),
+    );
+    let leaf_cas: BTreeSet<Vec<u8>> = intermediates
+        .iter()
+        .filter_map(|cert| names(cert))
+        .map(|(subject, _)| subject)
+        .filter(|subject| !issuers.contains(subject))
+        .collect();
+    if leaf_cas.len() > MAX_HINTED_CAS {
+        return vec![];
+    }
+    leaf_cas.into_iter().map(DistinguishedName::from).collect()
+}
 
 /// A rustls `ClientCertVerifier` that validates client certificates with certval.
 ///
@@ -77,8 +117,13 @@ pub struct CertvalClientVerifier {
 impl CertvalClientVerifier {
     /// A verifier that validates with `pe` under `settings`, and requires a client certificate.
     /// The time of interest in `settings` is replaced by the handshake's time, and its extended key
-    /// usage by `id-kp-clientAuth`; digitalSignature is added to its key usage. The names of
-    /// `pe`'s trust anchors are sent to clients as hints.
+    /// usage by `id-kp-clientAuth`; digitalSignature is added to its key usage.
+    ///
+    /// Clients are sent, as hints for choosing a certificate, the names of the CAs in `pe` that
+    /// issue their certificates: its intermediates under which it holds no other CA's certificate.
+    /// Trust anchors are not named, and nothing is sent when `pe` holds no intermediates or there
+    /// would be more than 50 names. [`with_root_hint_subjects`](Self::with_root_hint_subjects)
+    /// sets other names.
     ///
     /// [`Error::NoTrustAnchors`] when `pe` holds no trust anchor, since no client certificate
     /// could then be accepted.
@@ -86,15 +131,10 @@ impl CertvalClientVerifier {
         pe: Arc<PkiEnvironment>,
         settings: CertificationPathSettings,
     ) -> Result<Self, Error> {
-        let hints: Vec<DistinguishedName> = pe
-            .get_trust_anchors()
-            .iter()
-            .filter_map(|ta| get_trust_anchor_name(ta.decoded()).ok()?.to_der().ok())
-            .map(DistinguishedName::from)
-            .collect();
         if pe.get_trust_anchors().is_empty() {
             return Err(Error::NoTrustAnchors);
         }
+        let hints = leaf_ca_names(&pe);
         Ok(Self {
             verifier: Verifier::new(pe, settings),
             hints,
@@ -109,8 +149,8 @@ impl CertvalClientVerifier {
         self
     }
 
-    /// The names to send to clients as hints for choosing a certificate, in place of the names of
-    /// every trust anchor: an empty list for none, as when the trust anchors are many.
+    /// The names to send to clients as hints for choosing a certificate, in place of the ones
+    /// [`new`](Self::new) takes from the environment: an empty list for none.
     pub fn with_root_hint_subjects(mut self, hints: Vec<DistinguishedName>) -> Self {
         self.hints = hints;
         self
