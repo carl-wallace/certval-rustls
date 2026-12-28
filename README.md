@@ -6,53 +6,81 @@ certificate in a client, and a `ClientCertVerifier` for client certificates in a
 
 rustls verifies certificates with webpki by default, which suits the Web PKI. certval is an
 RFC 5280 path builder and validator, and a verifier made from it brings what PKIs outside the Web
-PKI rely on: certificate policies and policy mappings, name constraints of every name form, trust
-anchor constraints (RFC 5937), cross-certified and bridged hierarchies with more than one path to
-try, and the application's own choice of cryptographic providers.
+PKI rely on:
+
+- **RFC 5280 in full.** Certificate policies and policy mappings, name constraints of every name
+  form, trust anchor constraints (RFC 5937), and cross-certified or bridged hierarchies with more
+  than one path to try.
+- **Revocation without a fetch.** Stapled OCSP responses and CRLs held by the environment, with
+  a choice of how strict to be when neither settles a certificate's status.
+- **Ready-made trust stores.** A `PkiEnvironment` filled from the certval-stores crates brings
+  the trust anchors and intermediates of a PKI, such as the Federal PKI or DoD, so paths are built
+  through CAs the peer did not send.
+- **The application's cryptographic providers.** Signatures on certificates and on the handshake
+  are verified by the providers registered on the environment: certval's software, or a platform
+  or hardware provider such as AWS-LC, OpenSSL, Security.framework or CNG.
+- **Alternate certificates, experimentally.** With the `turducken` feature, a client can accept a
+  post-quantum certificate embedded in a server's certificate.
 
 ## What a verifier does
 
-- Builds a path from the peer's certificate to a trust anchor of the `PkiEnvironment`, through the
-  environment's own intermediates or the ones the peer sent, and validates it under the
-  `CertificationPathSettings` given. Nothing the peer sent is added to the environment.
-- Replaces the settings' time of interest with the handshake's time, and requires
-  `id-kp-serverAuth` or `id-kp-clientAuth` of the certificate and permits it across the path. The
-  peer's certificate must have the extended key usage extension; one without it is refused.
-- Refuses a CA's certificate presented as the peer's own, and a peer's RSA key shorter than the
-  settings' minimum RSA modulus (2048 bits by default). A certificate that is itself a trust
-  anchor is exempt from this and the extended key usage rule, but not from the key size.
-- Requires digitalSignature of the peer's certificate when it has a key usage extension, beside any
-  key usage the settings ask for, since the peer signs the handshake.
-- In a client, matches the server's name against the certificate's subject alternative names:
-  DNS names, with a wildcard only as the whole leftmost label, and IP addresses. The subject's
-  common name is not consulted.
-- Spends at most a budget of signature verifications, 100 unless set with `with_signature_budget`,
-  on the certificates the peer sent, since the peer chooses them.
-- Verifies signatures, on certificates and on the handshake, through the environment's registered
-  providers. The rustls `CryptoProvider` the application chose does the rest of the handshake.
+A verifier builds a path from the peer's certificate to a trust anchor of the `PkiEnvironment`,
+through the environment's intermediates or certificates provided by the peer. It validates the path
+using the configured `CertificationPathSettings`. As appropriate in a TLS context, the peer's
+certificate must also assert server or client authentication, and must not be a CA certificate.
+Sample code is provided for [`CertvalServerVerifier`] and [`CertvalClientVerifier`] to demonstrate
+usage. A few things to note are below:
 
-[`environment_from_trust_anchors`] makes a `PkiEnvironment` from trust anchors alone, for an
-application that has no intermediates of its own to add.
+- A client's verifier matches the server's name against the certificate's subject alternative
+  names. The subject's common name is not consulted.
+- A server's verifier sends clients the names of the environment's issuing CAs as hints for
+  choosing a certificate. `with_root_hint_subjects` sets other names, or none.
+- `with_observer` has a verifier report the path each peer was accepted through, and certval's
+  results for it.
 
-The main types, [`CertvalServerVerifier`] and [`CertvalClientVerifier`], each carry an example.
+[`environment_from_trust_anchors`] makes a `PkiEnvironment` and settings in one step, from a set of
+provided trust anchors and a choice of revocation checking, for an application that has no
+environment of its own.
 
 ## Revocation
 
-Verification happens inside the handshake, which does not wait, so nothing is fetched. With
-`set_check_revocation_status(true)`, which is certval's default, revocation is checked with what is
-at hand:
+Revocation is checked with locally available artifacts, all of which are optional:
 
-- the OCSP response the server stapled, in a client, which rustls passes on for the server's own
-  certificate only;
-- CRLs passed to a verifier's `with_crls`;
-- what the environment's CRL sources and caches hold.
+- stapled OCSP responses provided by the peer for the end entity certificate;
+- CRL sources registered with the PKI environment
+- a revocation status cache.
 
-When none of those covers a certificate in the path, the handshake fails with
-`UnknownRevocationStatus`. A stapled response is therefore not enough by itself for a path with an
-intermediate, whose status must come from a CRL. Few public web servers staple, so a client of the
-Web PKI either turns revocation checking off or keeps the environment supplied with CRLs by other
-means. An application that fetches CRLs does so outside the handshake and registers them on the
-environment.
+Because revocation status support is inconsistent in many TLS contexts, a `certval-rustls`-specific
+setting is defined to determine what happens when revocation status cannot be determined. This can
+be set with [`set_revocation_checking`]:
+
+| `RevocationChecking` | A certificate without revocation data |
+|---|---|
+| `Required` | is rejected, with `UnknownRevocationStatus` |
+| `RequiredForEndEntity` | is rejected it is the peer certificate, else accepted |
+| `WhenAvailable` | is accepted |
+| `Off` | is accepted; revocation is not checked at all |
+
+See [`set_revocation_checking`] for additional details.
+
+Without a cache, a certificate's status is checked against source artifacts for each handshake.
+Given a duration, `set_revocation_checking` registers a `RevocationCache` on the environment. Status
+is then kept until the `nextUpdate` of the source artifact or for that duration from the artifact's
+`thisUpdate`, whichever is sooner. While a status is cached, a newer CRL is not consulted for that
+certificate, so the duration is best set near the interval at which the CA issues CRLs.
+
+A CRL that has expired is not used, so a certificate whose only CRL has expired is one without
+revocation data.
+
+A stapled response covers the peer's certificate and nothing above it, so under `Required` a path
+with an intermediate needs a CRL for the intermediate. `RequiredForEndEntity` is the level for a
+client that expects servers to staple. If a peer's certificate arrives with no stapled response, a
+CRL must be available locally to determine the revocation status.
+
+Nothing is fetched at any level. rustls calls verifiers from inside the handshake, through traits
+that are synchronous, and certval's retrieval of CRLs and OCSP responses is asynchronous. An
+application that wants fetched revocation data must fetch it outside the handshake and register it
+on the environment.
 
 ## Signature schemes
 
@@ -64,12 +92,13 @@ names its schemes with `with_signature_schemes`. The SHA-1 schemes and Ed448 are
 
 ## Alternate certificates
 
-The `turducken` feature, off by default, is experimental and not covered by semantic versioning. It
-adds `CertvalServerVerifier::with_alternates`. A client that calls it also tries the alternate
-certificates embedded in a server's certificate, as [draft-davidben-lamps-turducken-certs] describes,
-when the certificate itself has no valid path: a client that trusts only a post-quantum root can then
-accept a server whose certificate a traditional CA issued. Verifying an ML-DSA signature takes the
-`pqc` feature, or a provider that does it. Client certificates' alternates are not tried.
+The `turducken` feature, off by default, is experimental: it follows a draft that is not finished.
+It adds `CertvalServerVerifier::with_alternates`. A client that calls it also tries the alternate
+certificates embedded in a server's certificate, as [draft-davidben-lamps-turducken-certs]
+describes, when the certificate itself has no valid path: a client that trusts only a post-quantum
+root can then accept a server whose certificate a traditional CA issued. Verifying an ML-DSA
+signature takes the `pqc` feature, or a provider that does it. Client certificates' alternates are
+not tried.
 
 The `turducken-alternates` crate, re-exported as `turducken`, rebuilds the alternates. It needs
 neither rustls nor certval, so other validators can use it alone.
@@ -78,7 +107,8 @@ neither rustls nor certval, so other validators can use it alone.
 
 ## Not done
 
-- Raw public keys (RFC 7250) and certificate transparency are not supported.
+- Raw public keys (RFC 7250) are not supported.
+- Certificate transparency is not checked.
 - No network retrieval of intermediates or revocation data, as above.
 
 ## License

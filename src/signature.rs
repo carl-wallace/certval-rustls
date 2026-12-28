@@ -2,36 +2,20 @@
 
 use rustls::client::danger::HandshakeSignatureValid;
 use rustls::pki_types::CertificateDer;
-use rustls::CertificateError;
-use rustls::DigitallySignedStruct;
-use rustls::PeerMisbehaved;
-use rustls::SignatureScheme;
+use rustls::{CertificateError, DigitallySignedStruct, PeerMisbehaved, SignatureScheme};
 
-use const_oid::db::fips204::ID_ML_DSA_44;
-use const_oid::db::fips204::ID_ML_DSA_65;
-use const_oid::db::fips204::ID_ML_DSA_87;
-use const_oid::db::rfc5912::ECDSA_WITH_SHA_256;
-use const_oid::db::rfc5912::ECDSA_WITH_SHA_384;
-use const_oid::db::rfc5912::ECDSA_WITH_SHA_512;
-use const_oid::db::rfc5912::ID_EC_PUBLIC_KEY;
-use const_oid::db::rfc5912::ID_RSASSA_PSS;
-use const_oid::db::rfc5912::RSA_ENCRYPTION;
-use const_oid::db::rfc5912::SECP_256_R_1;
-use const_oid::db::rfc5912::SECP_384_R_1;
-use const_oid::db::rfc5912::SECP_521_R_1;
-use const_oid::db::rfc5912::SHA_256_WITH_RSA_ENCRYPTION;
-use const_oid::db::rfc5912::SHA_384_WITH_RSA_ENCRYPTION;
-use const_oid::db::rfc5912::SHA_512_WITH_RSA_ENCRYPTION;
+use const_oid::db::fips204::{ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87};
+use const_oid::db::rfc5912::{
+    ECDSA_WITH_SHA_256, ECDSA_WITH_SHA_384, ECDSA_WITH_SHA_512, ID_EC_PUBLIC_KEY, ID_RSASSA_PSS,
+    RSA_ENCRYPTION, SECP_256_R_1, SECP_384_R_1, SECP_521_R_1, SHA_256_WITH_RSA_ENCRYPTION,
+    SHA_384_WITH_RSA_ENCRYPTION, SHA_512_WITH_RSA_ENCRYPTION,
+};
 use const_oid::db::rfc8410::ID_ED_25519;
 use const_oid::AssociatedOid;
-use der::asn1::BitString;
-use der::asn1::ObjectIdentifier;
-use der::Any;
-use der::Decode;
-use der::Encode;
+use der::asn1::{BitString, ObjectIdentifier};
+use der::{Any, Decode, Encode};
 use pkcs1::RsaPssParamsRef;
-use spki::AlgorithmIdentifierOwned;
-use spki::SubjectPublicKeyInfoOwned;
+use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
 use x509_cert::Certificate;
 
 use certval::PkiEnvironment;
@@ -151,7 +135,7 @@ pub fn default_signature_schemes() -> Vec<SignatureScheme> {
 
 /// Verifies the handshake signature `dss` over `message` with the key in `cert`, through `pe`'s
 /// signature verifiers. The scheme must be one of `offered`, and the key of the kind the scheme
-/// signs with. Under TLS 1.3 the PKCS #1 v1.5 schemes are refused and an ECDSA scheme's curve must
+/// signs with. Under TLS 1.3 the PKCS #1 v1.5 schemes are rejected and an ECDSA scheme's curve must
 /// be the key's (RFC 8446, section 4.2.3).
 pub(crate) fn verify(
     pe: &PkiEnvironment,

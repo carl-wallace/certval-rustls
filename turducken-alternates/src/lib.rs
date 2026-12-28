@@ -2,32 +2,25 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs, rust_2018_idioms, unused_qualifications)]
+// A panic while verifying is a denial of service, on input a peer chose, so this code returns
+// errors rather than unwrapping.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 extern crate alloc;
 
-use alloc::format;
-use alloc::string::String;
-use alloc::string::ToString;
-use alloc::vec;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use alloc::{format, vec};
 
-use const_oid::db::rfc5280::ID_CE_BASIC_CONSTRAINTS;
-use const_oid::db::rfc5280::ID_CE_EXT_KEY_USAGE;
-use const_oid::db::rfc5280::ID_CE_KEY_USAGE;
-use const_oid::db::rfc5280::ID_CE_NAME_CONSTRAINTS;
-use const_oid::db::rfc5280::ID_CE_SUBJECT_ALT_NAME;
-use const_oid::db::rfc5280::ID_CE_SUBJECT_DIRECTORY_ATTRIBUTES;
-use const_oid::db::rfc5280::ID_CE_SUBJECT_KEY_IDENTIFIER;
-use const_oid::db::rfc5280::ID_PE_SUBJECT_INFO_ACCESS;
+use const_oid::db::rfc5280::{
+    ID_CE_BASIC_CONSTRAINTS, ID_CE_EXT_KEY_USAGE, ID_CE_KEY_USAGE, ID_CE_NAME_CONSTRAINTS,
+    ID_CE_SUBJECT_ALT_NAME, ID_CE_SUBJECT_DIRECTORY_ATTRIBUTES, ID_CE_SUBJECT_KEY_IDENTIFIER,
+    ID_PE_SUBJECT_INFO_ACCESS,
+};
 use const_oid::db::rfc6962::CT_PRECERT_SCTS;
-use der::asn1::BitString;
-use der::asn1::ObjectIdentifier;
-use der::asn1::OctetString;
-use der::Decode;
-use der::Encode;
-use der::Sequence;
-use spki::AlgorithmIdentifierOwned;
-use spki::SubjectPublicKeyInfoOwned;
+use der::asn1::{BitString, ObjectIdentifier, OctetString};
+use der::{Decode, Encode, Sequence};
+use spki::{AlgorithmIdentifierOwned, SubjectPublicKeyInfoOwned};
 use x509_cert::certificate::Raw;
 use x509_cert::ext::Extension;
 use x509_cert::name::Name;
@@ -134,8 +127,9 @@ struct Cert {
 }
 
 /// Whether `oid` identifies a post-quantum or composite public key: ML-DSA, SLH-DSA and their
-/// pre-hash forms (2.16.840.1.101.3.4.3.17-46), ML-KEM (2.16.840.1.101.3.4.4.1-3) or a composite
-/// (1.3.6.1.5.5.7.6.37 and above).
+/// pre-hash forms (2.16.840.1.101.3.4.3.17-46), ML-KEM (2.16.840.1.101.3.4.4.1-3) or a composite:
+/// composite ML-DSA (1.3.6.1.5.5.7.6.37-54, RFC 10073) or composite ML-KEM (1.3.6.1.5.5.7.6.55-66,
+/// draft-ietf-lamps-pq-composite-kem).
 fn is_post_quantum(oid: &ObjectIdentifier) -> bool {
     const NIST_SIGS: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3");
     const NIST_KEMS: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.4");
@@ -145,7 +139,7 @@ fn is_post_quantum(oid: &ObjectIdentifier) -> bool {
     };
     (parent == NIST_SIGS && (17..=46).contains(&last))
         || (parent == NIST_KEMS && (1..=3).contains(&last))
-        || (parent == COMPOSITES && last >= 37)
+        || (parent == COMPOSITES && (37..=66).contains(&last))
 }
 
 /// Splits a value with a two-byte big-endian length prefix from what follows it.
@@ -301,7 +295,9 @@ impl Alternates {
 /// [`MAX_ALTERNATES`]. Nothing is verified: neither `outer`'s signature nor an alternate's.
 ///
 /// None are rebuilt from a certificate that fails the checks of section 5.1, or whose key is
-/// post-quantum, since section 6.1 has relying parties ignore alternates there.
+/// post-quantum, since section 6.1 has relying parties ignore alternates there. Nor from one with a
+/// second embedded SCT extension: section 5.1 does not list that, but the draft's test vectors
+/// expect it, and RFC 5280 forbids a certificate two instances of an extension.
 pub fn alternates(outer: &[u8]) -> Alternates {
     let outer = match Cert::from_der(outer) {
         Ok(outer) => outer,
@@ -328,7 +324,7 @@ pub fn alternates(outer: &[u8]) -> Alternates {
     }
 
     let key_algorithm = &tbs.subject_public_key_info.algorithm.oid;
-    let refusal = if tbs.version != Version::V3 {
+    let rejection = if tbs.version != Version::V3 {
         Some("the certificate is not v3")
     } else if outer.signature_algorithm != tbs.signature {
         Some("the certificate's two signature algorithm fields differ")
@@ -344,8 +340,8 @@ pub fn alternates(outer: &[u8]) -> Alternates {
     } else {
         None
     };
-    if let Some(refusal) = refusal {
-        return Alternates::none(refusal);
+    if let Some(rejection) = rejection {
+        return Alternates::none(rejection);
     }
     if infos.len() > MAX_ALTERNATES {
         skipped.push(format!(

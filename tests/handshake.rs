@@ -4,88 +4,68 @@
 //! entities.
 
 use std::str::FromStr;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
-use std::time::Duration;
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use rustls::client::danger::ServerCertVerifier;
-use rustls::pki_types::CertificateDer;
-use rustls::pki_types::PrivateKeyDer;
-use rustls::pki_types::PrivatePkcs8KeyDer;
-use rustls::pki_types::ServerName;
-use rustls::pki_types::UnixTime;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::server::danger::ClientCertVerifier;
-use rustls::CertificateError;
-use rustls::ClientConfig;
-use rustls::ClientConnection;
-use rustls::DistinguishedName;
-use rustls::ServerConfig;
-use rustls::ServerConnection;
-use rustls::SupportedProtocolVersion;
+use rustls::{
+    CertificateError, ClientConfig, ClientConnection, DistinguishedName, ServerConfig,
+    ServerConnection, SupportedProtocolVersion,
+};
 
-use const_oid::db::rfc5280::ANY_POLICY;
-use const_oid::db::rfc5280::ID_KP_CLIENT_AUTH;
-use const_oid::db::rfc5280::ID_KP_SERVER_AUTH;
-use der::asn1::BitString;
-use der::asn1::Ia5String;
-use der::asn1::ObjectIdentifier;
-use der::Decode;
-use der::Encode;
-use p256::ecdsa::DerSignature;
-use p256::ecdsa::SigningKey;
+use const_oid::db::rfc5280::{ANY_POLICY, ID_KP_CLIENT_AUTH, ID_KP_SERVER_AUTH};
+use der::asn1::{BitString, Ia5String, ObjectIdentifier};
+use der::{Decode, Encode};
+use p256::ecdsa::{DerSignature, SigningKey};
 use p256::elliptic_curve::Generate;
 use p256::pkcs8::EncodePrivateKey;
 use rsa::pkcs8::DecodePrivateKey;
-use spki::AlgorithmIdentifierOwned;
-use spki::EncodePublicKey;
-use spki::SubjectPublicKeyInfoOwned;
-use spki::SubjectPublicKeyInfoRef;
+use spki::{
+    AlgorithmIdentifierOwned, EncodePublicKey, SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef,
+};
 use x509_cert::builder::profile::BuilderProfile;
-use x509_cert::builder::Builder;
-use x509_cert::builder::CertificateBuilder;
-use x509_cert::builder::CrlBuilder;
+use x509_cert::builder::{Builder, CertificateBuilder, CrlBuilder};
 use x509_cert::certificate::Rfc5280;
 use x509_cert::crl::RevokedCert;
 use x509_cert::ext::pkix::certpolicy::PolicyInformation;
 use x509_cert::ext::pkix::name::GeneralName;
-use x509_cert::ext::pkix::AuthorityKeyIdentifier;
-use x509_cert::ext::pkix::BasicConstraints;
-use x509_cert::ext::pkix::CertificatePolicies;
-use x509_cert::ext::pkix::CrlNumber;
-use x509_cert::ext::pkix::ExtendedKeyUsage;
-use x509_cert::ext::pkix::KeyUsage;
-use x509_cert::ext::pkix::KeyUsages;
-use x509_cert::ext::pkix::SubjectAltName;
-use x509_cert::ext::pkix::SubjectKeyIdentifier;
-use x509_cert::ext::Extension;
-use x509_cert::ext::ToExtension;
+use x509_cert::ext::pkix::{
+    AuthorityKeyIdentifier, BasicConstraints, CertificatePolicies, CrlNumber, ExtendedKeyUsage,
+    KeyUsage, KeyUsages, SubjectAltName, SubjectKeyIdentifier,
+};
+use x509_cert::ext::{Extension, ToExtension};
 use x509_cert::name::Name;
 use x509_cert::serial_number::SerialNumber;
-use x509_cert::time::Time;
-use x509_cert::time::Validity;
-use x509_cert::Certificate;
-use x509_cert::TbsCertificate;
+use x509_cert::time::{Time, Validity};
+use x509_cert::{Certificate, TbsCertificate};
 use x509_ocsp::builder::OcspResponseBuilder;
-use x509_ocsp::CertId;
-use x509_ocsp::CertStatus;
-use x509_ocsp::OcspGeneralizedTime;
-use x509_ocsp::SingleResponse;
+use x509_ocsp::{CertId, CertStatus, OcspGeneralizedTime, SingleResponse};
 
-use certval::CertFile;
-use certval::CertSource;
-use certval::CertVector;
-use certval::CertificationPathSettings;
-use certval::PathValidationStatus;
-use certval::PkiEnvironment;
-use certval::TaSource;
-use certval_rustls::environment_from_trust_anchors;
-use certval_rustls::CertvalClientVerifier;
-use certval_rustls::CertvalServerVerifier;
-use certval_rustls::Error;
+use certval::{
+    CertFile, CertSource, CertVector, CertificationPathSettings, PathValidationStatus,
+    PkiEnvironment, RevocationSource, TaSource,
+};
+use certval_rustls::{
+    environment_from_trust_anchors, set_revocation_checking, CertvalClientVerifier,
+    CertvalServerVerifier, Error, RevocationChecking,
+};
 
 const DAY: Duration = Duration::from_secs(86400);
+
+/// An environment that trusts `trust_anchors` and has nothing registered on it for revocation, for
+/// a test that brings settings of its own.
+fn plain_environment<I>(trust_anchors: I) -> PkiEnvironment
+where
+    I: IntoIterator,
+    I::Item: AsRef<[u8]>,
+{
+    let (pe, _) =
+        environment_from_trust_anchors(trust_anchors, RevocationChecking::Off, &[], None).unwrap();
+    pe
+}
 
 /// A throwaway RSA key, for an end entity whose handshake signature is RSA.
 const RSA_KEY: &[u8] = include_bytes!("examples/rsa2048.p8");
@@ -329,8 +309,19 @@ impl Hierarchy {
 
     /// An environment that trusts the root and holds no intermediate.
     fn environment(&self) -> Arc<PkiEnvironment> {
-        let pe = environment_from_trust_anchors([self.root.to_der().unwrap()]).unwrap();
-        Arc::new(pe)
+        Arc::new(plain_environment([self.root.to_der().unwrap()]))
+    }
+
+    /// An environment and settings that check revocation as `revocation` says, with `crls` and
+    /// no cache of statuses.
+    fn checking(
+        &self,
+        revocation: RevocationChecking,
+        crls: &[Vec<u8>],
+    ) -> (Arc<PkiEnvironment>, CertificationPathSettings) {
+        let root = [self.root.to_der().unwrap()];
+        let (pe, settings) = environment_from_trust_anchors(root, revocation, crls, None).unwrap();
+        (Arc::new(pe), settings)
     }
 
     /// The root's CRL, revoking nothing, and the intermediate's, revoking `revoked`.
@@ -470,14 +461,14 @@ fn connect(
     )
 }
 
-fn refused(result: Result<(), rustls::Error>) -> CertificateError {
+fn rejected(result: Result<(), rustls::Error>) -> CertificateError {
     match result {
         Err(rustls::Error::InvalidCertificate(e)) => e,
         other => panic!("expected a certificate error, got {other:?}"),
     }
 }
 
-/// The certval status carried in a refusal that rustls has no kind for.
+/// The certval status carried in a rejection that rustls has no kind for.
 fn certval_status(e: CertificateError) -> certval::Error {
     match e {
         CertificateError::Other(other) => match other.0.downcast_ref::<Error>() {
@@ -507,11 +498,41 @@ fn verify_server(
 const VERSIONS: [&SupportedProtocolVersion; 2] = [&rustls::version::TLS13, &rustls::version::TLS12];
 
 #[test]
+fn a_cas_extended_key_usage_constrains_the_path_only_when_the_settings_say_so() {
+    // The intermediate's certificate names client authentication alone.
+    let mut pki = Hierarchy::new("CA EKU");
+    pki.ca = issue(
+        "CN=CA EKU Root",
+        &pki.root_key,
+        "CN=CA EKU CA",
+        spki_of(&pki.ca_key),
+        2,
+        valid_now(),
+        true,
+        None,
+        Some(ID_KP_CLIENT_AUTH),
+    );
+    let server = pki.server();
+    for version in VERSIONS {
+        // RFC 5280 gives that no meaning for the certificates beneath it, nor does certval unless
+        // asked.
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+        connect(version, verifier, &server, vec![], "localhost").unwrap();
+
+        let mut settings = offline();
+        settings.set_extended_key_usage_path(true);
+        let verifier = CertvalServerVerifier::new(pki.environment(), settings).unwrap();
+        let e = rejected(connect(version, verifier, &server, vec![], "localhost"));
+        assert_eq!(e, CertificateError::InvalidPurpose);
+    }
+}
+
+#[test]
 fn server_with_ec_key_is_accepted() {
     let pki = Hierarchy::new("EC");
     let server = pki.server();
     for version in VERSIONS {
-        let verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
         connect(version, verifier, &server, vec![], "localhost").unwrap();
     }
 }
@@ -539,6 +560,7 @@ fn server_with_rsa_key_is_accepted() {
     ];
     for (version, schemes) in offers {
         let verifier = CertvalServerVerifier::new(pki.environment(), offline())
+            .unwrap()
             .with_signature_schemes(schemes);
         connect(version, verifier, &server, vec![], "localhost").unwrap();
     }
@@ -558,7 +580,7 @@ impl rustls::server::ResolvesServerCert for Resolver {
 }
 
 #[test]
-fn server_signing_with_another_key_is_refused() {
+fn server_signing_with_another_key_is_rejected() {
     let pki = Hierarchy::new("Key");
     let server = pki.server();
     let other_key = provider()
@@ -570,7 +592,7 @@ fn server_signing_with_another_key_is_refused() {
         other_key,
     ));
     for version in VERSIONS {
-        let verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
         let server_config = ServerConfig::builder_with_provider(provider())
             .with_protocol_versions(&[version])
             .unwrap()
@@ -581,7 +603,7 @@ fn server_signing_with_another_key_is_refused() {
             Arc::new(server_config),
             "localhost",
         );
-        assert_eq!(refused(result), CertificateError::BadSignature);
+        assert_eq!(rejected(result), CertificateError::BadSignature);
     }
 }
 
@@ -593,11 +615,11 @@ fn server_with_critical_certificate_policies_is_accepted() {
         .key_provider
         .load_private_key(server.key)
         .unwrap();
-    // `with_single_cert` refuses the certificate: it reads it with webpki, which does not process
+    // `with_single_cert` rejects the certificate: it reads it with webpki, which does not process
     // certificate policies.
     let certified = Arc::new(rustls::sign::CertifiedKey::new(server.chain, key));
     for version in VERSIONS {
-        let verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
         let server_config = ServerConfig::builder_with_provider(provider())
             .with_protocol_versions(&[version])
             .unwrap()
@@ -613,11 +635,12 @@ fn server_with_critical_certificate_policies_is_accepted() {
 }
 
 #[test]
-fn server_signing_with_a_scheme_not_offered_is_refused() {
+fn server_signing_with_a_scheme_not_offered_is_rejected() {
     let pki = Hierarchy::new("Scheme");
     let server = pki.server();
     // The server's key is P-256; only P-384 is offered, so the two have no scheme in common.
     let verifier = CertvalServerVerifier::new(pki.environment(), offline())
+        .unwrap()
         .with_signature_schemes(vec![rustls::SignatureScheme::ECDSA_NISTP384_SHA384]);
     let result = connect(
         &rustls::version::TLS13,
@@ -630,22 +653,22 @@ fn server_signing_with_a_scheme_not_offered_is_refused() {
 }
 
 #[test]
-fn server_under_another_name_is_refused() {
+fn server_under_another_name_is_rejected() {
     let pki = Hierarchy::new("Name");
     let server = pki.server();
     for version in VERSIONS {
-        let verifier = CertvalServerVerifier::new(pki.environment(), offline());
-        let e = refused(connect(version, verifier, &server, vec![], "example.com"));
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+        let e = rejected(connect(version, verifier, &server, vec![], "example.com"));
         assert_eq!(e, CertificateError::NotValidForName);
     }
 }
 
 #[test]
-fn server_from_an_untrusted_hierarchy_is_refused() {
+fn server_from_an_untrusted_hierarchy_is_rejected() {
     let (pki, other) = (Hierarchy::new("Trusted"), Hierarchy::new("Other"));
     let server = other.server();
-    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
-    let e = refused(connect(
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+    let e = rejected(connect(
         &rustls::version::TLS13,
         verifier,
         &server,
@@ -656,12 +679,12 @@ fn server_from_an_untrusted_hierarchy_is_refused() {
 }
 
 #[test]
-fn server_without_its_intermediate_is_refused() {
+fn server_without_its_intermediate_is_rejected() {
     let pki = Hierarchy::new("Short");
     let mut server = pki.server();
     server.chain.truncate(1);
-    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
-    let e = refused(connect(
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+    let e = rejected(connect(
         &rustls::version::TLS13,
         verifier,
         &server,
@@ -672,13 +695,13 @@ fn server_without_its_intermediate_is_refused() {
 }
 
 #[test]
-fn server_whose_issuer_has_the_right_name_and_another_key_is_refused() {
+fn server_whose_issuer_has_the_right_name_and_another_key_is_rejected() {
     // Two hierarchies with the same names and different keys.
     let (pki, other) = (Hierarchy::new("Twin"), Hierarchy::new("Twin"));
     let mut server = other.server();
     server.chain[1] = CertificateDer::from(pki.ca.to_der().unwrap());
-    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
-    let e = refused(connect(
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+    let e = rejected(connect(
         &rustls::version::TLS13,
         verifier,
         &server,
@@ -694,7 +717,7 @@ fn issuer_is_found_among_several_with_its_name() {
     let mut server = pki.server();
     let other_ca = CertificateDer::from(other.ca.to_der().unwrap());
     server.chain.insert(1, other_ca);
-    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
     connect(
         &rustls::version::TLS13,
         verifier,
@@ -748,12 +771,12 @@ fn a_root_given_a_new_key_under_its_name_is_reached_through_its_rollover_certifi
         Some(ID_KP_SERVER_AUTH),
     );
     let der = |cert: &Certificate| CertificateDer::from(cert.to_der().unwrap());
-    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
     verify_server(&verifier, &[der(&server), der(&ca), der(&rollover)]).unwrap();
 
     // Without the rollover certificate nothing joins the new key to the trusted one.
-    let refused = verify_server(&verifier, &[der(&server), der(&ca)]);
-    assert!(refused.is_err(), "{refused:?}");
+    let rejected = verify_server(&verifier, &[der(&server), der(&ca)]);
+    assert!(rejected.is_err(), "{rejected:?}");
 }
 
 /// Adds to `pe` a count of the signatures it is asked to verify, leaving each to certval's software.
@@ -787,7 +810,7 @@ fn each_certificate_signature_is_verified_once() {
     // The intermediate sent once, then twice.
     for _ in 0..2 {
         let (pe, verifications) = count_verifications(pki.environment());
-        let verifier = CertvalServerVerifier::new(Arc::new(pe), offline());
+        let verifier = CertvalServerVerifier::new(Arc::new(pe), offline()).unwrap();
         verifier
             .verify_server_cert(
                 &server.chain[0],
@@ -839,15 +862,15 @@ fn a_peer_cannot_spend_more_than_the_signature_budget() {
     // 65 certificates in all: each made-up CA is tried as the end entity's issuer, within the
     // budget, and none leads to the root, whose key identifier is not the one they name.
     let (pe, verifications) = count_verifications(pki.environment());
-    let verifier = CertvalServerVerifier::new(Arc::new(pe), offline());
-    let e = refused(verify_server(&verifier, &chain[..65]));
+    let verifier = CertvalServerVerifier::new(Arc::new(pe), offline()).unwrap();
+    let e = rejected(verify_server(&verifier, &chain[..65]));
     assert_eq!(e, CertificateError::UnknownIssuer);
     assert_eq!(verifications.load(Ordering::Relaxed), 64);
 
     // All 171, which is about what one handshake message holds: the budget is spent first.
     let (pe, verifications) = count_verifications(pki.environment());
-    let verifier = CertvalServerVerifier::new(Arc::new(pe), offline());
-    let e = refused(verify_server(&verifier, &chain));
+    let verifier = CertvalServerVerifier::new(Arc::new(pe), offline()).unwrap();
+    let e = rejected(verify_server(&verifier, &chain));
     assert_eq!(
         certval_status(e),
         certval::Error::PathValidation(PathValidationStatus::ProcessingLimitExceeded)
@@ -863,12 +886,14 @@ fn the_signature_budget_is_the_verifiers_to_set() {
     let pki = Hierarchy::new("Set Budget");
     let server = pki.server();
     // The end entity's signature and the intermediate's.
-    let verifier =
-        CertvalServerVerifier::new(pki.environment(), offline()).with_signature_budget(2);
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline())
+        .unwrap()
+        .with_signature_budget(2);
     verify_server(&verifier, &server.chain).unwrap();
-    let verifier =
-        CertvalServerVerifier::new(pki.environment(), offline()).with_signature_budget(1);
-    let e = refused(verify_server(&verifier, &server.chain));
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline())
+        .unwrap()
+        .with_signature_budget(1);
+    let e = rejected(verify_server(&verifier, &server.chain));
     assert_eq!(
         certval_status(e),
         certval::Error::PathValidation(PathValidationStatus::ProcessingLimitExceeded)
@@ -882,7 +907,7 @@ fn the_signature_budget_is_the_verifiers_to_set() {
         .verify_client_cert(&client.chain[0], &client.chain[1..], UnixTime::now())
         .unwrap_err();
     assert_eq!(
-        certval_status(refused(Err(e))),
+        certval_status(rejected(Err(e))),
         certval::Error::PathValidation(PathValidationStatus::ProcessingLimitExceeded)
     );
 }
@@ -906,6 +931,7 @@ fn an_intermediate_both_sent_and_in_the_environment_is_one_issuer() {
     // With no revocation data every path fails once its signatures have verified, so each path
     // there is gets tried.
     let e = CertvalServerVerifier::new(Arc::new(pe), settings)
+        .unwrap()
         .verify_server_cert(
             &server.chain[0],
             &server.chain[1..],
@@ -914,22 +940,22 @@ fn an_intermediate_both_sent_and_in_the_environment_is_one_issuer() {
             UnixTime::now(),
         )
         .unwrap_err();
-    assert_eq!(refused(Err(e)), CertificateError::UnknownRevocationStatus);
+    assert_eq!(rejected(Err(e)), CertificateError::UnknownRevocationStatus);
     // Two for the path from the environment alone, and two for the one path prepared with what the
     // server sent.
     assert_eq!(verifications.load(Ordering::Relaxed), 4);
 }
 
 #[test]
-fn expired_server_is_refused() {
+fn expired_server_is_rejected() {
     let pki = Hierarchy::new("Expired");
     let validity = Validity::new(
         Time::try_from(SystemTime::now() - 3 * DAY).unwrap(),
         Time::try_from(SystemTime::now() - DAY).unwrap(),
     );
     let server = pki.end_entity(12, validity, Some("localhost"), ID_KP_SERVER_AUTH);
-    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
-    let e = refused(connect(
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+    let e = rejected(connect(
         &rustls::version::TLS13,
         verifier,
         &server,
@@ -945,8 +971,8 @@ fn server_key_usage_when_present_must_allow_signatures() {
     let encipherment = pki.server_with(|p| p.key_usage = Some(KeyUsages::KeyEncipherment));
     let unrestricted = pki.server_with(|p| p.key_usage = None);
     for version in VERSIONS {
-        let verifier = || CertvalServerVerifier::new(pki.environment(), offline());
-        let e = refused(connect(
+        let verifier = || CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+        let e = rejected(connect(
             version,
             verifier(),
             &encipherment,
@@ -959,11 +985,11 @@ fn server_key_usage_when_present_must_allow_signatures() {
 }
 
 #[test]
-fn server_with_a_client_certificate_is_refused() {
+fn server_with_a_client_certificate_is_rejected() {
     let pki = Hierarchy::new("Purpose");
     let server = pki.end_entity(13, valid_now(), Some("localhost"), ID_KP_CLIENT_AUTH);
-    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
-    let e = refused(connect(
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+    let e = rejected(connect(
         &rustls::version::TLS13,
         verifier,
         &server,
@@ -974,23 +1000,23 @@ fn server_with_a_client_certificate_is_refused() {
 }
 
 #[test]
-fn server_without_extended_key_usage_is_refused() {
+fn server_without_extended_key_usage_is_accepted() {
+    // RFC 5280 restricts a certificate that has the extension, and no other.
     let pki = Hierarchy::new("No Purpose");
     let server = pki.server_with(|profile| profile.purpose = None);
     for version in VERSIONS {
-        let verifier = CertvalServerVerifier::new(pki.environment(), offline());
-        let e = refused(connect(version, verifier, &server, vec![], "localhost"));
-        assert_eq!(e, CertificateError::InvalidPurpose);
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+        connect(version, verifier, &server, vec![], "localhost").unwrap();
     }
 }
 
 #[test]
-fn ca_certificate_as_server_is_refused() {
+fn ca_certificate_as_server_is_rejected() {
     let pki = Hierarchy::new("CA As Server");
     let server = pki.server_with(|profile| profile.ca = true);
     for version in VERSIONS {
-        let verifier = CertvalServerVerifier::new(pki.environment(), offline());
-        let e = refused(connect(version, verifier, &server, vec![], "localhost"));
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+        let e = rejected(connect(version, verifier, &server, vec![], "localhost"));
         assert_eq!(
             certval_status(e),
             certval::Error::PathValidation(PathValidationStatus::InvalidBasicConstraints)
@@ -1023,15 +1049,15 @@ fn server_that_is_a_trust_anchor_is_accepted_as_it_is() {
         )),
     };
     for settings in [offline(), CertificationPathSettings::default()] {
-        let pe = environment_from_trust_anchors([der.clone()]).unwrap();
-        let verifier = CertvalServerVerifier::new(Arc::new(pe), settings);
+        let pe = plain_environment([der.clone()]);
+        let verifier = CertvalServerVerifier::new(Arc::new(pe), settings).unwrap();
         let tls13 = &rustls::version::TLS13;
         connect(tls13, verifier, &server, vec![], "localhost").unwrap();
     }
 }
 
 #[test]
-fn server_with_a_short_rsa_key_is_refused() {
+fn server_with_a_short_rsa_key_is_rejected() {
     let pki = Hierarchy::new("Short Key");
     let key = rsa::PrivateKey::from_pkcs8_der(SHORT_RSA_KEY).unwrap();
     let spki = rsa::pkcs8::EncodePublicKey::to_public_key_der(&key.to_public_key()).unwrap();
@@ -1045,8 +1071,8 @@ fn server_with_a_short_rsa_key_is_refused() {
         ID_KP_SERVER_AUTH,
     );
     // No handshake: ring does not sign with a key this short.
-    let verifier = CertvalServerVerifier::new(pki.environment(), offline());
-    let e = refused(verify_server(&verifier, &server.chain));
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+    let e = rejected(verify_server(&verifier, &server.chain));
     assert_eq!(
         certval_status(e),
         certval::Error::PathValidation(PathValidationStatus::InsufficientKeySize)
@@ -1055,17 +1081,17 @@ fn server_with_a_short_rsa_key_is_refused() {
     // The minimum is the settings'.
     let mut lenient = offline();
     lenient.set_min_rsa_modulus_bits(1024);
-    let verifier = CertvalServerVerifier::new(pki.environment(), lenient);
+    let verifier = CertvalServerVerifier::new(pki.environment(), lenient).unwrap();
     verify_server(&verifier, &server.chain).unwrap();
 }
 
 #[test]
-fn client_without_extended_key_usage_or_with_a_ca_certificate_is_refused() {
+fn client_without_extended_key_usage_is_accepted_and_one_with_a_ca_certificate_is_rejected() {
     let pki = Hierarchy::new("Client Rules");
     let server = pki.server();
     let tls13 = &rustls::version::TLS13;
     let run = |client: &EndEntity| {
-        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
         let verifier = CertvalClientVerifier::new(pki.environment(), offline()).unwrap();
         handshake(
             client_config(tls13, Arc::new(server_verifier), Some(client)),
@@ -1075,14 +1101,14 @@ fn client_without_extended_key_usage_or_with_a_ca_certificate_is_refused() {
     };
 
     let no_purpose = pki.server_with(|profile| profile.purpose = None);
-    assert_eq!(refused(run(&no_purpose)), CertificateError::InvalidPurpose);
+    run(&no_purpose).unwrap();
 
     let ca = pki.server_with(|profile| {
         profile.ca = true;
         profile.purpose = Some(ID_KP_CLIENT_AUTH);
     });
     assert_eq!(
-        certval_status(refused(run(&ca))),
+        certval_status(rejected(run(&ca))),
         certval::Error::PathValidation(PathValidationStatus::InvalidBasicConstraints)
     );
 }
@@ -1091,57 +1117,184 @@ fn client_without_extended_key_usage_or_with_a_ca_certificate_is_refused() {
 fn revocation_is_checked_with_what_is_at_hand() {
     let pki = Hierarchy::new("Revocation");
     let server = pki.server();
-    let checking = CertificationPathSettings::default();
-    let verifier = || CertvalServerVerifier::new(pki.environment(), checking.clone());
+    let tls13 = &rustls::version::TLS13;
+    let crls = pki.crls(&[]);
+    let root_crl = vec![crls[0].clone()];
+    let ca_crl = vec![crls[1].clone()];
+    let revoking = pki.crls(&[10]);
+    let stapled = pki.ocsp_good(&server.cert);
+    let connect_at = |revocation: RevocationChecking, crls: &[Vec<u8>], ocsp: &[u8]| {
+        let (pe, settings) = pki.checking(revocation, crls);
+        let verifier = CertvalServerVerifier::new(pe, settings).unwrap();
+        connect(tls13, verifier, &server, ocsp.to_vec(), "localhost")
+    };
+    let unknown = CertificateError::UnknownRevocationStatus;
+
+    // `Required`: every certificate's status, from CRLs for both or from the root's CRL for the
+    // intermediate and a stapled response for the server.
+    let required = RevocationChecking::Required;
+    assert_eq!(rejected(connect_at(required, &[], &[])), unknown);
+    connect_at(required, &crls, &[]).unwrap();
+    connect_at(required, &root_crl, &stapled).unwrap();
+    assert_eq!(rejected(connect_at(required, &root_crl, &[])), unknown);
+    assert_eq!(rejected(connect_at(required, &[], &stapled)), unknown);
+    let e = rejected(connect_at(required, &revoking, &[]));
+    assert_eq!(e, CertificateError::Revoked);
+
+    // `RequiredForEndEntity`: the server's status must be determined, the intermediate's need not.
+    let end_entity = RevocationChecking::RequiredForEndEntity;
+    connect_at(end_entity, &[], &stapled).unwrap();
+    connect_at(end_entity, &ca_crl, &[]).unwrap();
+    assert_eq!(rejected(connect_at(end_entity, &[], &[])), unknown);
+    assert_eq!(rejected(connect_at(end_entity, &root_crl, &[])), unknown);
+    let e = rejected(connect_at(end_entity, &revoking, &[]));
+    assert_eq!(e, CertificateError::Revoked);
+
+    // `WhenAvailable`: nothing need be at hand, and what is at hand counts.
+    let available = RevocationChecking::WhenAvailable;
+    connect_at(available, &[], &[]).unwrap();
+    connect_at(available, &root_crl, &[]).unwrap();
+    let e = rejected(connect_at(available, &revoking, &[]));
+    assert_eq!(e, CertificateError::Revoked);
+
+    // `Off` reads nothing.
+    connect_at(RevocationChecking::Off, &revoking, &[]).unwrap();
+}
+
+#[test]
+fn settings_with_no_level_are_certvals_own() {
+    let pki = Hierarchy::new("No Level");
+    let server = pki.server();
     let tls13 = &rustls::version::TLS13;
 
-    // Nothing at hand: the status cannot be determined.
-    let e = refused(connect(tls13, verifier(), &server, vec![], "localhost"));
+    // Checking revocation, as certval's default settings do: an undetermined status is rejected.
+    let verifier =
+        CertvalServerVerifier::new(pki.environment(), CertificationPathSettings::default())
+            .unwrap();
+    let e = rejected(connect(tls13, verifier, &server, vec![], "localhost"));
     assert_eq!(e, CertificateError::UnknownRevocationStatus);
 
-    // CRLs for both certificates.
-    let crls = pki.crls(&[]);
-    connect(
-        tls13,
-        verifier().with_crls(crls.clone()),
-        &server,
-        vec![],
-        "localhost",
-    )
-    .unwrap();
+    // A level is undone by settings changed after it was set.
+    let (pe, mut settings) = pki.checking(RevocationChecking::Required, &pki.crls(&[10]));
+    settings.set_check_revocation_status(false);
+    let verifier = CertvalServerVerifier::new(pe, settings).unwrap();
+    connect(tls13, verifier, &server, vec![], "localhost").unwrap();
 
-    // The root's CRL for the intermediate and a stapled OCSP response for the server.
-    let root_crl = vec![crls[0].clone()];
-    let ocsp = pki.ocsp_good(&server.cert);
-    connect(
-        tls13,
-        verifier().with_crls(root_crl.clone()),
-        &server,
-        ocsp,
-        "localhost",
-    )
-    .unwrap();
+    // `Off` accepts a certificate without revocation data even when the settings are afterwards
+    // made to check revocation: the level still says what becomes of an undetermined status.
+    let (pe, mut settings) = pki.checking(RevocationChecking::Off, &[]);
+    settings.set_check_revocation_status(true);
+    let verifier = CertvalServerVerifier::new(pe, settings).unwrap();
+    connect(tls13, verifier, &server, vec![], "localhost").unwrap();
+}
 
-    // The same without the stapled response.
-    let e = refused(connect(
-        tls13,
-        verifier().with_crls(root_crl),
-        &server,
-        vec![],
-        "localhost",
-    ));
-    assert_eq!(e, CertificateError::UnknownRevocationStatus);
+#[test]
+fn an_observer_is_told_of_each_server_accepted() {
+    let pki = Hierarchy::new("Observer");
+    let server = pki.server();
+    let tls13 = &rustls::version::TLS13;
+    let seen = Arc::new(Mutex::new(vec![]));
+    let verifier = || {
+        let (pe, settings) = pki.checking(RevocationChecking::WhenAvailable, &[]);
+        let seen = seen.clone();
+        CertvalServerVerifier::new(pe, settings)
+            .unwrap()
+            .with_observer(move |path, results| {
+                seen.lock().unwrap().push((path.clone(), results.clone()));
+            })
+    };
 
-    // The intermediate's CRL lists the server's certificate.
-    let revoking = pki.crls(&[10]);
-    let e = refused(connect(
-        tls13,
-        verifier().with_crls(revoking),
-        &server,
-        vec![],
-        "localhost",
-    ));
-    assert_eq!(e, CertificateError::Revoked);
+    let stapled = pki.ocsp_good(&server.cert);
+    connect(tls13, verifier(), &server, stapled, "localhost").unwrap();
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let (path, results) = &seen[0];
+        assert_eq!(path.target.as_bytes(), server.chain[0].as_ref());
+        assert_eq!(path.intermediates.len(), 1);
+        // Nothing settled the intermediate's status; the stapled response settled the server's.
+        assert_eq!(
+            results.get_revocation_source(),
+            Some(vec![RevocationSource::None, RevocationSource::StapledOcsp])
+        );
+    }
+
+    // Not told of a server that is rejected, here for its name.
+    let e = rejected(connect(tls13, verifier(), &server, vec![], "other.example"));
+    assert_eq!(e, CertificateError::NotValidForName);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_status_is_kept_when_a_cache_is_asked_for() {
+    let pki = Hierarchy::new("Cache");
+    let server = pki.server();
+    let tls13 = &rustls::version::TLS13;
+    let sources_seen = |cache_statuses_for: Option<Duration>| {
+        let (pe, settings) = environment_from_trust_anchors(
+            [pki.root.to_der().unwrap()],
+            RevocationChecking::Required,
+            &pki.crls(&[]),
+            cache_statuses_for,
+        )
+        .unwrap();
+        let seen = Arc::new(Mutex::new(vec![]));
+        let observed = seen.clone();
+        let verifier = CertvalServerVerifier::new(Arc::new(pe), settings)
+            .unwrap()
+            .with_observer(move |_, results| {
+                let sources = results.get_revocation_source().unwrap();
+                observed.lock().unwrap().push(sources);
+            });
+        // One verifier, so one environment, for both handshakes.
+        for _ in 0..2 {
+            connect(tls13, verifier.clone(), &server, vec![], "localhost").unwrap();
+        }
+        let sources = seen.lock().unwrap().clone();
+        sources
+    };
+    let from_crls = vec![RevocationSource::LocalCrl; 2];
+    let from_cache = vec![RevocationSource::Cache; 2];
+
+    assert_eq!(sources_seen(None), [from_crls.clone(), from_crls.clone()]);
+    assert_eq!(sources_seen(Some(Duration::ZERO)), [from_crls, from_cache]);
+}
+
+#[test]
+fn the_cache_lifetime_is_the_shorter_of_the_one_given_and_the_settings_own() {
+    let pki = Hierarchy::new("Lifetime");
+    let hours = |hours: u64| Duration::from_secs(hours * 3600);
+    let lifetime_after = |held: Duration, given: Option<Duration>| {
+        let mut pe = Arc::into_inner(pki.environment()).unwrap();
+        let mut settings = CertificationPathSettings::default();
+        settings.set_revocation_cache_lifetime(held);
+        let level = RevocationChecking::Required;
+        set_revocation_checking(&mut pe, &mut settings, level, &[], given).unwrap();
+        settings.get_revocation_cache_lifetime()
+    };
+    // Zero is no bound, so it is the longest lifetime there is.
+    assert_eq!(lifetime_after(Duration::ZERO, Some(hours(12))), hours(12));
+    assert_eq!(lifetime_after(hours(6), Some(hours(12))), hours(6));
+    assert_eq!(lifetime_after(hours(24), Some(hours(12))), hours(12));
+    assert_eq!(lifetime_after(hours(6), Some(Duration::ZERO)), hours(6));
+    assert_eq!(
+        lifetime_after(Duration::ZERO, Some(Duration::ZERO)),
+        Duration::ZERO
+    );
+    assert_eq!(lifetime_after(hours(6), None), hours(6));
+}
+
+#[test]
+fn a_crl_that_does_not_decode_is_an_error() {
+    let pki = Hierarchy::new("Bad CRL");
+    let mut pe = Arc::into_inner(pki.environment()).unwrap();
+    let mut settings = CertificationPathSettings::default();
+    let level = RevocationChecking::Required;
+    let bad = [b"not a CRL".to_vec()];
+    let rejected = set_revocation_checking(&mut pe, &mut settings, level, &bad, None);
+    assert!(matches!(rejected, Err(Error::Certval(_))));
+    let source = set_revocation_checking(&mut pe, &mut settings, level, &[], None).unwrap();
+    assert!(source.is_none());
 }
 
 /// A client verifier over `pki`'s root as trust anchor and `intermediates` as the environment's own.
@@ -1167,11 +1320,11 @@ fn client_verifier_holding(
 fn clients_are_hinted_the_cas_that_issue_their_certificates() {
     let pki = Hierarchy::new("Hints");
     let ca_name = pki.ca.tbs_certificate().subject().to_string();
-    let issuing_ca = |serial: u32| {
+    let issuing_ca_named = |serial: u32, padding: &str| {
         issue(
             &ca_name,
             &pki.ca_key,
-            &format!("CN=Hints Issuing CA {serial}"),
+            &format!("CN=Hints Issuing CA {serial}{padding}"),
             spki_of(&SigningKey::generate()),
             serial,
             valid_now(),
@@ -1180,6 +1333,7 @@ fn clients_are_hinted_the_cas_that_issue_their_certificates() {
             None,
         )
     };
+    let issuing_ca = |serial: u32| issuing_ca_named(serial, "");
     let subject = |cert: &Certificate| cert.tbs_certificate().subject().to_der().unwrap();
     // The names a verifier hints, each as its encoding.
     let hinted = |verifier: &CertvalClientVerifier| -> Vec<Vec<u8>> {
@@ -1196,23 +1350,54 @@ fn clients_are_hinted_the_cas_that_issue_their_certificates() {
     assert_eq!(hinted(&verifier), [subject(&pki.ca)]);
 
     // Unless the application would have none sent, or others.
-    let verifier = verifier.with_root_hint_subjects(vec![]);
+    let verifier = verifier.with_root_hint_subjects(vec![]).unwrap();
     assert!(verifier.root_hint_subjects().is_empty());
     let other = DistinguishedName::from(subject(&pki.root));
-    let verifier = verifier.with_root_hint_subjects(vec![other]);
+    let verifier = verifier.with_root_hint_subjects(vec![other]).unwrap();
     assert_eq!(hinted(&verifier), [subject(&pki.root)]);
 
+    // Names that might not fit in a handshake are rejected: more than 64,000 bytes, two of them
+    // for each name's length.
+    let name_of = |len: usize| DistinguishedName::from(vec![0u8; len]);
+    let fitting = vec![name_of(63_000), name_of(996)];
+    let verifier = verifier.with_root_hint_subjects(fitting).unwrap();
+    assert_eq!(verifier.root_hint_subjects().len(), 2);
+    // The most that is accepted does go through a handshake.
+    let (server, client) = (pki.server(), pki.client());
+    for version in VERSIONS {
+        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+        handshake(
+            client_config(version, Arc::new(server_verifier), Some(&client)),
+            server_config(version, &server, Some(Arc::new(verifier.clone())), vec![]),
+            "localhost",
+        )
+        .unwrap();
+    }
+    let too_large = vec![name_of(63_000), name_of(997)];
+    let e = verifier.with_root_hint_subjects(too_large).unwrap_err();
+    assert_eq!(e, Error::RootHintsTooLarge);
+
     // With CAs beneath it, they are named and it is not.
-    let issuing_cas: Vec<Certificate> = (0..51).map(|i| issuing_ca(200 + i)).collect();
+    let issuing_cas: Vec<Certificate> = (0..60).map(|i| issuing_ca(200 + i)).collect();
     let mut held: Vec<&Certificate> = vec![&pki.ca];
-    held.extend(&issuing_cas[..50]);
+    held.extend(&issuing_cas);
     let verifier = client_verifier_holding(&pki, &held);
-    let mut expected: Vec<Vec<u8>> = issuing_cas[..50].iter().map(subject).collect();
+    let mut expected: Vec<Vec<u8>> = issuing_cas.iter().map(subject).collect();
     expected.sort();
     assert_eq!(hinted(&verifier), expected);
 
-    // More than 50 is no help to a client, and none are named.
-    held.push(&issuing_cas[50]);
+    // However many there are, while their names fit in a handshake: past 64,000 bytes, two of
+    // them for each name's length, none are named. Each of these names takes 2,043.
+    let padding = "x".repeat(2_000);
+    let long_named: Vec<Certificate> = (0..32)
+        .map(|i| issuing_ca_named(300 + i, &padding))
+        .collect();
+    assert_eq!(subject(&long_named[0]).len() + 2, 2_043);
+    let mut held: Vec<&Certificate> = vec![&pki.ca];
+    held.extend(&long_named[..31]);
+    let verifier = client_verifier_holding(&pki, &held);
+    assert_eq!(verifier.root_hint_subjects().len(), 31);
+    held.push(&long_named[31]);
     let verifier = client_verifier_holding(&pki, &held);
     assert!(verifier.root_hint_subjects().is_empty());
 }
@@ -1222,7 +1407,7 @@ fn client_certificate_is_accepted() {
     let pki = Hierarchy::new("Mutual");
     let (server, client) = (pki.server(), pki.client());
     for version in VERSIONS {
-        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
         let client_verifier = CertvalClientVerifier::new(pki.environment(), offline()).unwrap();
         handshake(
             client_config(version, Arc::new(server_verifier), Some(&client)),
@@ -1239,7 +1424,7 @@ fn client_certificate_is_required_unless_allowed_otherwise() {
     let server = pki.server();
     let tls13 = &rustls::version::TLS13;
     let run = |verifier: CertvalClientVerifier| {
-        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
         handshake(
             client_config(tls13, Arc::new(server_verifier), None),
             server_config(tls13, &server, Some(Arc::new(verifier)), vec![]),
@@ -1255,12 +1440,12 @@ fn client_certificate_is_required_unless_allowed_otherwise() {
 }
 
 #[test]
-fn client_with_a_server_certificate_or_a_revoked_one_is_refused() {
+fn client_with_a_server_certificate_or_a_revoked_one_is_rejected() {
     let pki = Hierarchy::new("Client");
     let server = pki.server();
     let tls13 = &rustls::version::TLS13;
     let run = |verifier: CertvalClientVerifier, client: &EndEntity| {
-        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline());
+        let server_verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
         handshake(
             client_config(tls13, Arc::new(server_verifier), Some(client)),
             server_config(tls13, &server, Some(Arc::new(verifier)), vec![]),
@@ -1270,25 +1455,33 @@ fn client_with_a_server_certificate_or_a_revoked_one_is_refused() {
 
     let verifier = CertvalClientVerifier::new(pki.environment(), offline()).unwrap();
     assert_eq!(
-        refused(run(verifier, &server)),
+        rejected(run(verifier, &server)),
         CertificateError::InvalidPurpose
     );
 
     let client = pki.client();
-    let checking =
-        CertvalClientVerifier::new(pki.environment(), CertificationPathSettings::default())
-            .unwrap();
-    run(checking.clone().with_crls(pki.crls(&[])), &client).unwrap();
-    let e = refused(run(checking.with_crls(pki.crls(&[20])), &client));
+    let checking = |revocation: RevocationChecking, crls: &[Vec<u8>]| {
+        let (pe, settings) = pki.checking(revocation, crls);
+        CertvalClientVerifier::new(pe, settings).unwrap()
+    };
+    let required = RevocationChecking::Required;
+    run(checking(required, &pki.crls(&[])), &client).unwrap();
+    let e = rejected(run(checking(required, &[]), &client));
+    assert_eq!(e, CertificateError::UnknownRevocationStatus);
+    run(checking(RevocationChecking::WhenAvailable, &[]), &client).unwrap();
+    let e = rejected(run(checking(required, &pki.crls(&[20])), &client));
     assert_eq!(e, CertificateError::Revoked);
 }
 
 #[test]
-fn client_verifier_needs_a_trust_anchor() {
+fn a_verifier_needs_a_trust_anchor() {
     let mut pe = PkiEnvironment::default();
     pe.populate_5280_pki_environment();
-    let e = CertvalClientVerifier::new(Arc::new(pe), offline()).unwrap_err();
-    assert_eq!(e, certval_rustls::Error::NoTrustAnchors);
+    let pe = Arc::new(pe);
+    let e = CertvalClientVerifier::new(pe.clone(), offline()).unwrap_err();
+    assert_eq!(e, Error::NoTrustAnchors);
+    let e = CertvalServerVerifier::new(pe, offline()).unwrap_err();
+    assert_eq!(e, Error::NoTrustAnchors);
 }
 
 #[test]
@@ -1304,13 +1497,13 @@ fn an_environment_needs_no_certificate_source() {
         let mut pe = PkiEnvironment::default();
         pe.populate_5280_pki_environment();
         pe.add_trust_anchor_source(Box::new(anchors));
-        CertvalServerVerifier::new(Arc::new(pe), offline())
+        CertvalServerVerifier::new(Arc::new(pe), offline()).unwrap()
     };
     let tls13 = &rustls::version::TLS13;
     connect(tls13, verifier(), &pki.server(), vec![], "localhost").unwrap();
 
     let untrusted = Hierarchy::new("Other").server();
-    let e = refused(connect(tls13, verifier(), &untrusted, vec![], "localhost"));
+    let e = rejected(connect(tls13, verifier(), &untrusted, vec![], "localhost"));
     assert_eq!(e, CertificateError::UnknownIssuer);
 }
 
@@ -1318,12 +1511,18 @@ fn an_environment_needs_no_certificate_source() {
 fn an_environment_is_made_only_from_trust_anchors_that_decode() {
     let root = Hierarchy::new("Anchors").root.to_der().unwrap();
     let truncated = root[..root.len() - 1].to_vec();
+    let off = RevocationChecking::Off;
     assert!(matches!(
-        environment_from_trust_anchors([root, truncated]),
+        environment_from_trust_anchors([root.clone(), truncated], off, &[], None),
         Err(Error::Certval(_))
     ));
     assert!(matches!(
-        environment_from_trust_anchors([[0u8; 0]; 0]),
+        environment_from_trust_anchors([[0u8; 0]; 0], off, &[], None),
         Err(Error::NoTrustAnchors)
+    ));
+    // Nor with a CRL that does not decode.
+    assert!(matches!(
+        environment_from_trust_anchors([root], RevocationChecking::Required, &[vec![0x30]], None),
+        Err(Error::Certval(_))
     ));
 }

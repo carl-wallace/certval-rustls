@@ -38,9 +38,11 @@ fn run_all(folder: &str) -> (usize, Vec<String>) {
 fn draft_vectors() {
     let (count, failed) = run_all("draft-03");
     assert_eq!(count, 28);
-    // Its extensions are identified by 2.999.1 and 2.999.2, and const-oid refuses an identifier
-    // under 2 whose second arc is over 39, so the certificate does not decode. When this fails
-    // because the case passes, const-oid has been fixed: expect no failures.
+    // Its extensions are identified by 2.999.1 and 2.999.2, and const-oid 0.10.3 rejects an
+    // identifier under 2 whose second arc is over 39, so the certificate does not decode. The
+    // identifiers are valid (X.690 clause 8.19.4), and const-oid is fixed but not yet released
+    // (RustCrypto/formats#2594). This fails once that release is in use, because the case passes:
+    // expect no failures then.
     assert_eq!(failed, ["unrecognized-issuer-extensions"]);
 }
 
@@ -82,8 +84,9 @@ fn what_is_left_out_is_explained() {
             "2.5.29.15 is not allowed",
         ),
         ("openssl-34225/framing_break", "breaks off"),
-        // Refused for its 2.999 extension, not for the SCT extension's position, which
-        // `openssl-34225/sct_not_last` covers.
+        // Rejected for its 2.999 extension, not for the SCT extension's position, which
+        // `openssl-34225/sct_not_last` covers. Both reasons below change once const-oid accepts
+        // 2.999 (see `draft_vectors`).
         (
             "draft-03/invalid-sct-not-last",
             "certificate does not decode",

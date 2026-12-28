@@ -15,6 +15,11 @@ keywords = ["rustls", "tls", "x509", "pkix", "certval"]
 readme = "README.md"
 include = ["src/**/*.rs", "/README.md", "CHANGELOG.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
+# docs.rs builds with default features unless told otherwise, which would leave out the items the
+# `turducken` feature adds.
+[package.metadata.docs.rs]
+all-features = true
+
 [workspace]
 members = ["turducken-alternates"]
 
@@ -28,7 +33,7 @@ rsa = ["certval/rsa"]
 eddsa = ["certval/eddsa"]
 # certval's software ML-DSA and SLH-DSA signature verification.
 pqc = ["certval/pqc"]
-# Experimental, and not covered by semantic versioning: alternate certificates embedded in an end
+# Experimental, following a draft that is not finished: alternate certificates embedded in an end
 # entity certificate, per draft-davidben-lamps-turducken-certs.
 turducken = ["dep:turducken-alternates"]
 

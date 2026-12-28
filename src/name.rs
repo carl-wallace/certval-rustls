@@ -1,14 +1,11 @@
 //! Matching the name a client connected to against a server's certificate.
 
-use rustls::pki_types::IpAddr;
-use rustls::pki_types::ServerName;
+use rustls::pki_types::{IpAddr, ServerName};
 
 use const_oid::db::rfc5280::ID_CE_SUBJECT_ALT_NAME;
 use x509_cert::ext::pkix::name::GeneralName;
 
-use certval::ExtensionProcessing;
-use certval::PDVCertificate;
-use certval::PDVExtension;
+use certval::{ExtensionProcessing, PDVCertificate, PDVExtension};
 
 /// Whether the dNSName `presented` in a certificate covers `reference`, the name connected to,
 /// which rustls has checked to be a well-formed DNS name. Case is ignored, and so is a trailing

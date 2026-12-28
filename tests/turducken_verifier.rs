@@ -8,14 +8,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::client::danger::ServerCertVerifier;
-use rustls::pki_types::CertificateDer;
-use rustls::pki_types::ServerName;
-use rustls::pki_types::UnixTime;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::CertificateError;
 
 use certval::CertificationPathSettings;
-use certval_rustls::environment_from_trust_anchors;
-use certval_rustls::CertvalServerVerifier;
+use certval_rustls::{environment_from_trust_anchors, CertvalServerVerifier, RevocationChecking};
 
 const CLASSICAL: &str = "root";
 const MLDSA: &str = "mldsa-root";
@@ -34,11 +31,13 @@ fn read(name: &str) -> Vec<u8> {
 
 /// A verifier that trusts `roots`, and has not been asked to try alternates.
 fn verifier(roots: &[&str], settings: CertificationPathSettings) -> CertvalServerVerifier {
-    let pe = environment_from_trust_anchors(roots.iter().map(|root| read(root))).unwrap();
-    CertvalServerVerifier::new(Arc::new(pe), settings)
+    let roots = roots.iter().map(|root| read(root));
+    let (pe, _) =
+        environment_from_trust_anchors(roots, RevocationChecking::Off, &[], None).unwrap();
+    CertvalServerVerifier::new(Arc::new(pe), settings).unwrap()
 }
 
-/// Verifies the certificate `server`, sent with every intermediate: the reason it was refused, if
+/// Verifies the certificate `server`, sent with every intermediate: the reason it was rejected, if
 /// it was.
 fn verify(
     verifier: &CertvalServerVerifier,
@@ -104,7 +103,7 @@ fn an_untrusted_alternate_does_not_hide_a_trusted_one() {
 }
 
 #[test]
-fn server_with_no_trusted_alternate_is_refused() {
+fn server_with_no_trusted_alternate_is_rejected() {
     assert_eq!(
         verify_offline("untrusted-only-cert", &[MLDSA]),
         Err(CertificateError::UnknownIssuer)

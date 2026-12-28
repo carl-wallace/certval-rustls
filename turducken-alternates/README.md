@@ -8,7 +8,7 @@ under another issuer, as an `AlternateIssuerInfo` in its embedded SCT extension.
 rebuilds them, and says why any was left out. Nothing is verified: each is then a certificate like
 any other, to be validated as RFC 5280 describes.
 
-**Experimental.** The draft is not finished, and this crate is not covered by semantic versioning.
+**Experimental.** The draft is not finished, and this crate will change with it.
 
 It needs neither `std` nor a cryptographic provider. `certval-rustls` uses it to try a server
 certificate's alternates.

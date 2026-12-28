@@ -3,34 +3,25 @@
 use std::str::FromStr;
 use std::time::Duration;
 
-use rustls::pki_types::CertificateDer;
-use rustls::pki_types::ServerName;
+use rustls::pki_types::{CertificateDer, ServerName};
 
-use der::asn1::Ia5String;
-use der::asn1::OctetString;
+use der::asn1::{Ia5String, OctetString};
 use der::Encode;
-use p256::ecdsa::DerSignature;
-use p256::ecdsa::SigningKey;
+use p256::ecdsa::{DerSignature, SigningKey};
 use p256::elliptic_curve::Generate;
-use spki::EncodePublicKey;
-use spki::SubjectPublicKeyInfoOwned;
-use spki::SubjectPublicKeyInfoRef;
+use spki::{EncodePublicKey, SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef};
 use x509_cert::builder::profile::BuilderProfile;
-use x509_cert::builder::Builder;
-use x509_cert::builder::CertificateBuilder;
+use x509_cert::builder::{Builder, CertificateBuilder};
 use x509_cert::ext::pkix::name::GeneralName;
-use x509_cert::ext::pkix::BasicConstraints;
-use x509_cert::ext::pkix::SubjectAltName;
-use x509_cert::ext::Extension;
-use x509_cert::ext::ToExtension;
+use x509_cert::ext::pkix::{BasicConstraints, SubjectAltName};
+use x509_cert::ext::{Extension, ToExtension};
 use x509_cert::name::Name;
 use x509_cert::serial_number::SerialNumber;
 use x509_cert::time::Validity;
 use x509_cert::TbsCertificate;
 
-use super::dns_name_matches;
-use super::is_valid_for;
-use crate::path::pdv_certificate;
+use super::{dns_name_matches, is_valid_for};
+use certval::PDVCertificate;
 
 #[path = "webpki_dns_names.rs"]
 mod webpki_dns_names;
@@ -97,7 +88,10 @@ fn ip(bytes: &[u8]) -> GeneralName {
 fn check(names: Vec<GeneralName>, connected_to: &str, expected: bool) {
     let der = certificate(names.clone());
     let server_name = ServerName::try_from(connected_to).unwrap();
-    let ours = is_valid_for(&pdv_certificate(&der).unwrap(), &server_name);
+    let ours = is_valid_for(
+        &PDVCertificate::try_from(der.as_slice()).unwrap(),
+        &server_name,
+    );
     assert_eq!(ours, expected, "{names:?} for {connected_to}");
 
     let der = CertificateDer::from(der);
