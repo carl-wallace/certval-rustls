@@ -2,9 +2,8 @@
 name = "certval-rustls"
 version = "0.1.0-rc.1"
 description = """
-Certificate verifiers for rustls backed by certval: RFC 5280 path building and validation, with
-certificate policies, name constraints and revocation, for the server's certificate in a client and
-for client certificates in a server.
+Certificate verifiers for rustls, backed by certval, for TLS clients and servers: RFC 5280 path
+building and validation, with experimental support for turducken certificates.
 """
 edition = "2021"
 rust-version = "1.89"
