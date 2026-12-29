@@ -3,7 +3,7 @@ name = "certval-rustls"
 version = "0.1.0-rc.1"
 description = """
 Certificate verifiers for rustls, backed by certval, for TLS clients and servers: RFC 5280 path
-building and validation, with experimental support for turducken certificates.
+building and validation, with experimental support for alternate certificates.
 """
 edition = "2021"
 rust-version = "1.89"
@@ -15,12 +15,12 @@ readme = "README.md"
 include = ["src/**/*.rs", "/README.md", "CHANGELOG.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 # docs.rs builds with default features unless told otherwise, which would leave out the items the
-# `turducken` feature adds.
+# `alternates` feature adds.
 [package.metadata.docs.rs]
 all-features = true
 
 [workspace]
-members = ["turducken-alternates"]
+members = ["alternate-certificates"]
 
 [features]
 # certval's software RSA signature verification, for RSA-signed certificates and handshakes when no
@@ -34,7 +34,7 @@ eddsa = ["certval/eddsa"]
 pqc = ["certval/pqc"]
 # Experimental, following a draft that is not finished: alternate certificates embedded in an end
 # entity certificate, per draft-davidben-lamps-turducken-certs.
-turducken = ["dep:turducken-alternates"]
+alternates = ["dep:alternate-certificates"]
 
 [dependencies]
 certval = { version = "0.2.0-rc.6", default-features = false, features = ["std", "revocation"] }
@@ -49,7 +49,7 @@ rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 # The digests' object identifiers, which the RSASSA-PSS parameters name; nothing is hashed with it.
 sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 spki = { version = "0.8", default-features = false, features = ["alloc"] }
-turducken-alternates = { version = "0.1.0-rc.1", path = "turducken-alternates", optional = true }
+alternate-certificates = { version = "0.1.0-rc.1", path = "alternate-certificates", optional = true }
 x509-cert = { version = "0.3", default-features = false }
 
 [dev-dependencies]
@@ -67,8 +67,8 @@ x509-ocsp = { version = "0.3.0-rc.1", features = ["builder", "std"] }
 
 [[test]]
 name = "turducken_verifier"
-required-features = ["turducken", "pqc"]
+required-features = ["alternates", "pqc"]
 
 [[test]]
 name = "turducken_pkits"
-required-features = ["turducken", "pqc"]
+required-features = ["alternates", "pqc"]

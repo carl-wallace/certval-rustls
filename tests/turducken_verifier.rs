@@ -15,7 +15,7 @@ use der::{Decode, Encode};
 use x509_cert::Certificate;
 
 use certval::CertificationPathSettings;
-use certval_rustls::turducken::alternates;
+use certval_rustls::alternates;
 use certval_rustls::{environment_from_trust_anchors, CertvalServerVerifier, RevocationChecking};
 
 const CLASSICAL: &str = "root";

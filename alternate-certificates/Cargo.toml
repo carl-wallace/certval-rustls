@@ -1,5 +1,5 @@
 [package]
-name = "turducken-alternates"
+name = "alternate-certificates"
 version = "0.1.0-rc.1"
 description = """
 Rebuilds the alternate certificates embedded in an end entity certificate, per

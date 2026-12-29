@@ -15,9 +15,9 @@
   oversized is rejected.
 - `environment_from_trust_anchors` creates a `PkiEnvironment` and settings from provided trust
   anchors and a choice of revocation checking.
-- `turducken` feature is off by default and experimental. `CertvalServerVerifier::with_alternates`
+- `alternates` feature is off by default and experimental. `CertvalServerVerifier::with_alternates`
   has a verifier try the alternate certificates embedded in a server's certificate, per
   draft-davidben-lamps-turducken-certs-03, when that certificate has no valid path.
-- `turducken-alternates` is a standalone crate that needs neither rustls nor certval. It rebuilds
-  the alternates and says why any was left out. The `turducken` feature re-exports it as
-  `turducken`.
+- `alternate-certificates` is a standalone crate that needs neither rustls nor certval. It rebuilds
+  the alternates and says why any was left out. The `alternates` feature re-exports its items
+  from this crate.

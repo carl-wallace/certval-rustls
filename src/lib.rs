@@ -23,6 +23,10 @@ pub use path::DEFAULT_SIGNATURE_BUDGET;
 pub use revocation::{set_revocation_checking, RevocationChecking, PS_REVOCATION_CHECKING};
 pub use server::CertvalServerVerifier;
 pub use signature::default_signature_schemes;
-#[cfg(feature = "turducken")]
-#[cfg_attr(docsrs, doc(cfg(feature = "turducken")))]
-pub use turducken_alternates as turducken;
+
+#[cfg(feature = "alternates")]
+#[cfg_attr(docsrs, doc(cfg(feature = "alternates")))]
+pub use alternate_certificates::{
+    alternates, AlternateIssuerInfo, Alternates, OuterCertificateBinding,
+    ALTERNATE_ISSUER_INFO_TYPE, ID_PE_OUTER_CERTIFICATE_BINDING, MAX_ALTERNATES,
+};

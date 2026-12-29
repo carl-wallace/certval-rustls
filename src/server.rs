@@ -6,14 +6,14 @@ use log::debug;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
-#[cfg(feature = "turducken")]
-use turducken_alternates::alternates;
 
 use const_oid::db::rfc5280::ID_KP_SERVER_AUTH;
 
 use crate::error::{rejected, Error};
 use crate::name;
 use crate::verifier::Verifier;
+#[cfg(feature = "alternates")]
+use alternate_certificates::alternates;
 use certval::{
     CertificationPath, CertificationPathResults, CertificationPathSettings, PkiEnvironment,
 };
@@ -83,7 +83,7 @@ use certval::{
 #[derive(Clone, Debug)]
 pub struct CertvalServerVerifier {
     verifier: Verifier,
-    #[cfg(feature = "turducken")]
+    #[cfg(feature = "alternates")]
     try_alternates: bool,
 }
 
@@ -100,7 +100,7 @@ impl CertvalServerVerifier {
     ) -> Result<Self, Error> {
         Ok(Self {
             verifier: Verifier::new(pe, settings)?,
-            #[cfg(feature = "turducken")]
+            #[cfg(feature = "alternates")]
             try_alternates: false,
         })
     }
@@ -149,7 +149,7 @@ impl CertvalServerVerifier {
     }
 
     /// Also tries the alternate certificates embedded in a server's certificate, which are
-    /// otherwise ignored. **Experimental**, as [`turducken`](crate::turducken) is.
+    /// otherwise ignored. **Experimental**, as the `alternates` feature is.
     ///
     /// When no path validates for the server's certificate, each alternate is tried in the same
     /// way, and the name is matched against the one that validates. Each stands on its own, so an
@@ -162,8 +162,8 @@ impl CertvalServerVerifier {
     /// the extensions an issuer sets, certificate policies among them, are the alternate's own.
     /// An application that reads any of those takes the alternate from
     /// [`with_observer`](Self::with_observer), as the target of the path it is given.
-    #[cfg(feature = "turducken")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "turducken")))]
+    #[cfg(feature = "alternates")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "alternates")))]
     pub fn with_alternates(mut self) -> Self {
         self.try_alternates = true;
         self
@@ -185,7 +185,7 @@ impl ServerCertVerifier for CertvalServerVerifier {
                 .validate(&settings, certificate, intermediates, ocsp_response)
         };
         let validated = validate(end_entity);
-        #[cfg(feature = "turducken")]
+        #[cfg(feature = "alternates")]
         let validated = validated.or_else(|e| {
             if !self.try_alternates {
                 return Err(e);

@@ -19,7 +19,7 @@ PKI rely on:
 - **The application's cryptographic providers.** Signatures on certificates and on the handshake
   are verified by the providers registered on the environment: certval's software, or a platform
   or hardware provider such as AWS-LC, OpenSSL, Security.framework or CNG.
-- **Alternate certificates, experimentally.** With the `turducken` feature, a client can accept a
+- **Alternate certificates, experimentally.** With the `alternates` feature, a client can accept a
   post-quantum certificate embedded in a server's certificate.
 
 ## What a verifier does
@@ -92,7 +92,7 @@ names its schemes with `with_signature_schemes`. The SHA-1 schemes and Ed448 are
 
 ## Alternate certificates
 
-The `turducken` feature, off by default, is experimental: it follows a draft that is not finished.
+The `alternates` feature, off by default, is experimental: it follows a draft that is not finished.
 It adds `CertvalServerVerifier::with_alternates`. A client that calls it also tries the alternate
 certificates embedded in a server's certificate, as [draft-davidben-lamps-turducken-certs]
 describes, when the certificate itself has no valid path: a client that trusts only a post-quantum
@@ -100,7 +100,8 @@ root can then accept a server whose certificate a traditional CA issued. Verifyi
 signature takes the `pqc` feature, or a provider that does it. Client certificates' alternates are
 not tried.
 
-The `turducken-alternates` crate, re-exported as `turducken`, rebuilds the alternates. It needs
+The `alternate-certificates` crate rebuilds the alternates, and the feature re-exports its items
+from this crate. It needs
 neither rustls nor certval, so other validators can use it alone.
 
 [draft-davidben-lamps-turducken-certs]: https://datatracker.ietf.org/doc/draft-davidben-lamps-turducken-certs/
