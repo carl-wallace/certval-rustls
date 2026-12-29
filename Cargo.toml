@@ -68,3 +68,7 @@ x509-ocsp = { version = "0.3.0-rc.1", features = ["builder", "std"] }
 [[test]]
 name = "turducken_verifier"
 required-features = ["turducken", "pqc"]
+
+[[test]]
+name = "turducken_pkits"
+required-features = ["turducken", "pqc"]

@@ -1,0 +1,244 @@
+# group      certificate                                      PKITS   note
+default      AllCertificatesNoPoliciesTest2EE.der             valid
+default      AllCertificatesSamePoliciesTest10EE.der          valid
+default      AllCertificatesanyPolicyTest11EE.der             valid
+default      CPSPointerQualifierTest20EE.der                  valid
+default      DifferentPoliciesTest12EE.der                    invalid
+default      DifferentPoliciesTest3EE.der                     valid
+default      DifferentPoliciesTest4EE.der                     invalid
+default      DifferentPoliciesTest5EE.der                     invalid
+default      DifferentPoliciesTest7EE.der                     invalid
+default      DifferentPoliciesTest8EE.der                     invalid
+default      DifferentPoliciesTest9EE.der                     invalid
+default      InvalidBadCRLIssuerNameTest5EE.der               invalid
+default      InvalidBadCRLSignatureTest4EE.der                invalid
+default      InvalidBasicSelfIssuedCRLSigningKeyTest7EE.der   invalid
+default      InvalidBasicSelfIssuedCRLSigningKeyTest8EE.der   invalid
+default      InvalidBasicSelfIssuedNewWithOldTest5EE.der      invalid
+default      InvalidBasicSelfIssuedOldWithNewTest2EE.der      invalid
+default      InvalidCASignatureTest2EE.der                    invalid
+default      InvalidCAnotAfterDateTest5EE.der                 invalid
+default      InvalidCAnotBeforeDateTest1EE.der                invalid
+default      InvalidDNSnameConstraintsTest31EE.der            invalid
+default      InvalidDNSnameConstraintsTest33EE.der            invalid
+default      InvalidDNSnameConstraintsTest38EE.der            invalid
+default      InvalidDNandRFC822nameConstraintsTest28EE.der    invalid
+default      InvalidDNandRFC822nameConstraintsTest29EE.der    invalid
+default      InvalidDNnameConstraintsTest10EE.der             invalid
+default      InvalidDNnameConstraintsTest12EE.der             invalid
+default      InvalidDNnameConstraintsTest13EE.der             invalid
+default      InvalidDNnameConstraintsTest15EE.der             invalid
+default      InvalidDNnameConstraintsTest16EE.der             invalid
+default      InvalidDNnameConstraintsTest17EE.der             invalid
+default      InvalidDNnameConstraintsTest20EE.der             invalid
+default      InvalidDNnameConstraintsTest2EE.der              invalid
+default      InvalidDNnameConstraintsTest3EE.der              invalid
+default      InvalidDNnameConstraintsTest7EE.der              invalid
+default      InvalidDNnameConstraintsTest8EE.der              invalid
+default      InvalidDNnameConstraintsTest9EE.der              invalid
+default      InvalidEESignatureTest3EE.der                    invalid
+default      InvalidEEnotAfterDateTest6EE.der                 invalid
+default      InvalidEEnotBeforeDateTest2EE.der                invalid
+default      InvalidIDPwithindirectCRLTest23EE.der            invalid
+default      InvalidIDPwithindirectCRLTest26EE.der            invalid
+default      InvalidLongSerialNumberTest18EE.der              invalid
+default      InvalidMappingFromanyPolicyTest7EE.der           invalid
+default      InvalidMappingToanyPolicyTest8EE.der             invalid
+default      InvalidMissingCRLTest1EE.der                     invalid
+default      InvalidMissingbasicConstraintsTest1EE.der        invalid
+default      InvalidNameChainingTest1EE.der                   invalid
+default      InvalidNegativeSerialNumberTest15EE.der          invalid
+default      InvalidOldCRLnextUpdateTest11EE.der              invalid
+default      InvalidPolicyMappingTest10EE.der                 invalid
+default      InvalidPolicyMappingTest2EE.der                  invalid
+default      InvalidRFC822nameConstraintsTest22EE.der         invalid
+default      InvalidRFC822nameConstraintsTest24EE.der         invalid
+default      InvalidRFC822nameConstraintsTest26EE.der         invalid
+default      InvalidRevokedCATest2EE.der                      invalid
+default      InvalidRevokedEETest3EE.der                      invalid
+default      InvalidSelfIssuedinhibitAnyPolicyTest10EE.der    invalid
+default      InvalidSelfIssuedinhibitAnyPolicyTest8EE.der     invalid
+default      InvalidSelfIssuedinhibitPolicyMappingTest10EE.der invalid
+default      InvalidSelfIssuedinhibitPolicyMappingTest11EE.der invalid
+default      InvalidSelfIssuedinhibitPolicyMappingTest8EE.der invalid
+default      InvalidSelfIssuedinhibitPolicyMappingTest9EE.der invalid
+default      InvalidSelfIssuedpathLenConstraintTest16EE.der   invalid
+default      InvalidSelfIssuedrequireExplicitPolicyTest7EE.der invalid
+default      InvalidSelfIssuedrequireExplicitPolicyTest8EE.der invalid
+default      InvalidSeparateCertificateandCRLKeysTest20EE.der invalid
+default      InvalidSeparateCertificateandCRLKeysTest21EE.der invalid
+default      InvalidURInameConstraintsTest35EE.der            invalid
+default      InvalidURInameConstraintsTest37EE.der            invalid
+default      InvalidUnknownCRLEntryExtensionTest8EE.der       invalid
+default      InvalidUnknownCRLExtensionTest10EE.der           invalid
+default      InvalidUnknownCRLExtensionTest9EE.der            invalid
+default      InvalidUnknownCriticalCertificateExtensionTest2EE.der invalid
+default      InvalidWrongCRLTest6EE.der                       invalid
+default      InvalidcAFalseTest2EE.der                        invalid
+default      InvalidcAFalseTest3EE.der                        invalid
+default      InvalidcRLIssuerTest27EE.der                     invalid
+default      InvalidcRLIssuerTest31EE.der                     invalid
+default      InvalidcRLIssuerTest32EE.der                     invalid
+default      InvalidcRLIssuerTest34EE.der                     invalid
+default      InvalidcRLIssuerTest35EE.der                     invalid
+default      InvaliddeltaCRLIndicatorNoBaseTest1EE.der        invalid
+default      InvaliddeltaCRLTest10EE.der                      invalid
+default      InvaliddeltaCRLTest3EE.der                       invalid
+default      InvaliddeltaCRLTest4EE.der                       invalid pittv3 differs: delta CRLs are not supported
+default      InvaliddeltaCRLTest6EE.der                       invalid
+default      InvaliddeltaCRLTest9EE.der                       invalid
+default      InvaliddistributionPointTest2EE.der              invalid
+default      InvaliddistributionPointTest3EE.der              invalid
+default      InvaliddistributionPointTest6EE.der              invalid
+default      InvaliddistributionPointTest8EE.der              invalid
+default      InvaliddistributionPointTest9EE.der              invalid
+default      InvalidinhibitAnyPolicyTest1EE.der               invalid
+default      InvalidinhibitAnyPolicyTest4EE.der               invalid
+default      InvalidinhibitAnyPolicyTest5EE.der               invalid
+default      InvalidinhibitAnyPolicyTest6EE.der               invalid
+default      InvalidinhibitPolicyMappingTest1EE.der           invalid
+default      InvalidinhibitPolicyMappingTest3EE.der           invalid
+default      InvalidinhibitPolicyMappingTest5EE.der           invalid
+default      InvalidinhibitPolicyMappingTest6EE.der           invalid
+default      InvalidkeyUsageCriticalcRLSignFalseTest4EE.der   invalid
+default      InvalidkeyUsageCriticalkeyCertSignFalseTest1EE.der invalid
+default      InvalidkeyUsageNotCriticalcRLSignFalseTest5EE.der invalid
+default      InvalidkeyUsageNotCriticalkeyCertSignFalseTest2EE.der invalid
+default      InvalidonlyContainsAttributeCertsTest14EE.der    invalid
+default      InvalidonlyContainsCACertsTest12EE.der           invalid
+default      InvalidonlyContainsUserCertsTest11EE.der         invalid
+default      InvalidonlySomeReasonsTest15EE.der               invalid
+default      InvalidonlySomeReasonsTest16EE.der               invalid
+default      InvalidonlySomeReasonsTest17EE.der               invalid
+default      InvalidonlySomeReasonsTest20EE.der               invalid
+default      InvalidonlySomeReasonsTest21EE.der               invalid
+default      InvalidpathLenConstraintTest10EE.der             invalid
+default      InvalidpathLenConstraintTest11EE.der             invalid
+default      InvalidpathLenConstraintTest12EE.der             invalid
+default      InvalidpathLenConstraintTest5EE.der              invalid
+default      InvalidpathLenConstraintTest6EE.der              invalid
+default      InvalidpathLenConstraintTest9EE.der              invalid
+default      Invalidpre2000CRLnextUpdateTest12EE.der          invalid
+default      Invalidpre2000UTCEEnotAfterDateTest7EE.der       invalid
+default      InvalidrequireExplicitPolicyTest3EE.der          invalid
+default      InvalidrequireExplicitPolicyTest5EE.der          invalid
+default      OverlappingPoliciesTest6EE.der                   valid
+default      UserNoticeQualifierTest15EE.der                  valid
+default      UserNoticeQualifierTest16EE.der                  valid
+default      UserNoticeQualifierTest17EE.der                  valid
+default      UserNoticeQualifierTest19EE.der                  valid
+default      ValidBasicSelfIssuedCRLSigningKeyTest6EE.der     valid   pittv3 differs: CRL signed by another key of the issuer (key rollover, separate CRL key)
+default      ValidBasicSelfIssuedNewWithOldTest3EE.der        valid
+default      ValidBasicSelfIssuedNewWithOldTest4EE.der        valid   pittv3 differs: CRL signed by another key of the issuer (key rollover, separate CRL key)
+default      ValidBasicSelfIssuedOldWithNewTest1EE.der        valid   pittv3 differs: CRL signed by another key of the issuer (key rollover, separate CRL key)
+default      ValidCertificatePathTest1EE.der                  valid
+default      ValidDNSnameConstraintsTest30EE.der              valid
+default      ValidDNSnameConstraintsTest32EE.der              valid
+default      ValidDNandRFC822nameConstraintsTest27EE.der      valid
+default      ValidDNnameConstraintsTest11EE.der               valid
+default      ValidDNnameConstraintsTest14EE.der               valid
+default      ValidDNnameConstraintsTest18EE.der               valid
+default      ValidDNnameConstraintsTest19EE.der               valid   pittv3 differs: CRL signed by another key of the issuer (key rollover, separate CRL key)
+default      ValidDNnameConstraintsTest1EE.der                valid
+default      ValidDNnameConstraintsTest4EE.der                valid
+default      ValidDNnameConstraintsTest5EE.der                valid
+default      ValidDNnameConstraintsTest6EE.der                valid
+default      ValidGeneralizedTimeCRLnextUpdateTest13EE.der    valid
+default      ValidGeneralizedTimenotAfterDateTest8EE.der      valid
+default      ValidGeneralizedTimenotBeforeDateTest4EE.der     valid
+default      ValidIDPwithindirectCRLTest22EE.der              valid
+default      ValidIDPwithindirectCRLTest24EE.der              valid   pittv3 differs: indirect CRLs are not supported
+default      ValidIDPwithindirectCRLTest25EE.der              valid   pittv3 differs: indirect CRLs are not supported
+default      ValidLongSerialNumberTest16EE.der                valid
+default      ValidLongSerialNumberTest17EE.der                valid
+default      ValidNameChainingCapitalizationTest5EE.der       valid
+default      ValidNameChainingWhitespaceTest3EE.der           valid
+default      ValidNameChainingWhitespaceTest4EE.der           valid
+default      ValidNameUIDsTest6EE.der                         valid
+default      ValidNegativeSerialNumberTest14EE.der            valid
+default      ValidNoissuingDistributionPointTest10EE.der      valid
+default      ValidPolicyMappingTest11EE.der                   valid
+default      ValidPolicyMappingTest13EE.der                   valid
+default      ValidPolicyMappingTest14EE.der                   valid
+default      ValidPolicyMappingTest9EE.der                    valid
+default      ValidRFC3280MandatoryAttributeTypesTest7EE.der   valid
+default      ValidRFC3280OptionalAttributeTypesTest8EE.der    valid
+default      ValidRFC822nameConstraintsTest21EE.der           valid
+default      ValidRFC822nameConstraintsTest23EE.der           valid
+default      ValidRFC822nameConstraintsTest25EE.der           valid
+default      ValidRolloverfromPrintableStringtoUTF8StringTest10EE.der valid
+default      ValidSelfIssuedinhibitAnyPolicyTest7EE.der       valid   pittv3 differs: CRL signed by another key of the issuer (key rollover, separate CRL key)
+default      ValidSelfIssuedinhibitAnyPolicyTest9EE.der       valid   pittv3 differs: CRL signed by another key of the issuer (key rollover, separate CRL key)
+default      ValidSelfIssuedinhibitPolicyMappingTest7EE.der   valid   pittv3 differs: CRL signed by another key of the issuer (key rollover, separate CRL key)
+default      ValidSelfIssuedpathLenConstraintTest15EE.der     valid   pittv3 differs: the path builder does not extend a path whose remaining pathLenConstraint is 0, even with a self-issued certificate
+default      ValidSelfIssuedpathLenConstraintTest17EE.der     valid   pittv3 differs: the path builder does not extend a path whose remaining pathLenConstraint is 0, even with a self-issued certificate
+default      ValidSelfIssuedrequireExplicitPolicyTest6EE.der  valid   pittv3 differs: CRL signed by another key of the issuer (key rollover, separate CRL key)
+default      ValidSeparateCertificateandCRLKeysTest19EE.der   valid   pittv3 differs: CRL signed by another key of the issuer (key rollover, separate CRL key)
+default      ValidTwoCRLsTest7EE.der                          valid
+default      ValidURInameConstraintsTest34EE.der              valid
+default      ValidURInameConstraintsTest36EE.der              valid
+default      ValidUTF8StringCaseInsensitiveMatchTest11EE.der  valid
+default      ValidUTF8StringEncodedNamesTest9EE.der           valid
+default      ValidUnknownNotCriticalCertificateExtensionTest1EE.der valid
+default      ValidbasicConstraintsNotCriticalTest4EE.der      valid
+default      ValidcRLIssuerTest28EE.der                       valid   pittv3 differs: indirect CRLs are not supported
+default      ValidcRLIssuerTest29EE.der                       valid   pittv3 differs: indirect CRLs are not supported
+default      ValidcRLIssuerTest30EE.der                       invalid
+default      ValidcRLIssuerTest33EE.der                       valid   pittv3 differs: indirect CRLs are not supported
+default      ValiddeltaCRLTest2EE.der                         valid
+default      ValiddeltaCRLTest5EE.der                         valid   pittv3 differs: delta CRLs are not supported
+default      ValiddeltaCRLTest7EE.der                         valid
+default      ValiddeltaCRLTest8EE.der                         valid
+default      ValiddistributionPointTest1EE.der                valid
+default      ValiddistributionPointTest4EE.der                valid   pittv3 differs: nameRelativeToCRLIssuer is not supported
+default      ValiddistributionPointTest5EE.der                valid   pittv3 differs: nameRelativeToCRLIssuer is not supported
+default      ValiddistributionPointTest7EE.der                valid   pittv3 differs: nameRelativeToCRLIssuer is not supported
+default      ValidinhibitAnyPolicyTest2EE.der                 valid
+default      ValidinhibitPolicyMappingTest2EE.der             valid
+default      ValidinhibitPolicyMappingTest4EE.der             valid
+default      ValidkeyUsageNotCriticalTest3EE.der              valid
+default      ValidonlyContainsCACertsTest13EE.der             valid
+default      ValidonlySomeReasonsTest18EE.der                 valid   pittv3 differs: onlySomeReasons is not supported, so the status is undetermined
+default      ValidonlySomeReasonsTest19EE.der                 valid   pittv3 differs: onlySomeReasons is not supported, so the status is undetermined
+default      ValidpathLenConstraintTest13EE.der               valid
+default      ValidpathLenConstraintTest14EE.der               valid
+default      ValidpathLenConstraintTest7EE.der                valid
+default      ValidpathLenConstraintTest8EE.der                valid
+default      ValidrequireExplicitPolicyTest1EE.der            valid
+default      ValidrequireExplicitPolicyTest2EE.der            valid
+default      ValidrequireExplicitPolicyTest4EE.der            valid
+default      inhibitAnyPolicyTest3EE.der                      valid
+1            AllCertificatesNoPoliciesTest2EE.der             invalid
+1            CPSPointerQualifierTest20EE.der                  valid
+1            DifferentPoliciesTest3EE.der                     invalid
+1            ValidCertificatePathTest1EE.der                  valid
+2            ValidCertificatePathTest1EE.der                  valid
+3            ValidCertificatePathTest1EE.der                  invalid
+4            DifferentPoliciesTest3EE.der                     invalid
+4            ValidCertificatePathTest1EE.der                  valid
+5            AllCertificatesSamePoliciesTest10EE.der          valid
+5            AllCertificatesSamePoliciesTest13EE.der          valid
+5            AllCertificatesanyPolicyTest11EE.der             valid
+5            AnyPolicyTest14EE.der                            valid
+5            InvalidPolicyMappingTest4EE.der                  invalid
+5            OverlappingPoliciesTest6EE.der                   valid
+5            UserNoticeQualifierTest18EE.der                  valid
+5            ValidPolicyMappingTest12EE.der                   valid
+5            ValidPolicyMappingTest1EE.der                    valid
+5            ValidPolicyMappingTest3EE.der                    invalid
+5            ValidPolicyMappingTest5EE.der                    valid
+5            ValidPolicyMappingTest6EE.der                    valid
+6            AllCertificatesSamePoliciesTest10EE.der          valid
+6            AllCertificatesSamePoliciesTest13EE.der          valid
+6            AnyPolicyTest14EE.der                            invalid
+6            OverlappingPoliciesTest6EE.der                   invalid
+6            UserNoticeQualifierTest18EE.der                  valid
+6            ValidPolicyMappingTest12EE.der                   valid
+6            ValidPolicyMappingTest1EE.der                    invalid
+6            ValidPolicyMappingTest3EE.der                    valid
+7            AllCertificatesSamePoliciesTest13EE.der          valid
+8            InvalidPolicyMappingTest2EE.der                  invalid
+8            ValidPolicyMappingTest1EE.der                    invalid
+9            ValidPolicyMappingTest5EE.der                    invalid
+9            ValidPolicyMappingTest6EE.der                    invalid
+10           inhibitAnyPolicyTest3EE.der                      invalid
