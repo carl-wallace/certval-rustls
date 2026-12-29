@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "alternate-certificates"
+version = "0.1.0-rc.1"
+dependencies = [
+ "const-oid",
+ "der",
+ "spki",
+ "x509-cert",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -85,6 +95,7 @@ dependencies = [
 name = "certval-rustls"
 version = "0.1.0-rc.1"
 dependencies = [
+ "alternate-certificates",
  "certval",
  "const-oid",
  "der",
@@ -99,7 +110,6 @@ dependencies = [
  "sha1",
  "sha2",
  "spki",
- "turducken-alternates",
  "x509-cert",
  "x509-ocsp",
 ]
@@ -1000,16 +1010,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "turducken-alternates"
-version = "0.1.0-rc.1"
-dependencies = [
- "const-oid",
- "der",
- "spki",
- "x509-cert",
 ]
 
 [[package]]

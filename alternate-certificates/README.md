@@ -1,4 +1,4 @@
-# turducken-alternates
+# alternate-certificates
 
 Rebuilds the alternate certificates embedded in an end entity certificate, as
 [draft-davidben-lamps-turducken-certs-03] describes.

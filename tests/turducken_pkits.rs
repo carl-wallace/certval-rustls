@@ -27,7 +27,7 @@ use certval::{
     read_settings, CertFile, CertSource, CertVector, CertificationPathSettings, MemoryCrlSource,
     PkiEnvironment, TaSource,
 };
-use certval_rustls::{turducken::alternates, CertvalServerVerifier};
+use certval_rustls::{alternates, CertvalServerVerifier};
 
 /// The RSA 2048 PKITS hierarchy, which issued the outer certificates.
 const RSA: &str = "rsa_2048";

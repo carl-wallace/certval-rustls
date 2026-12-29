@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use turducken_alternates::alternates;
+use alternate_certificates::alternates;
 
 /// Names the case, and whether the alternates rebuilt are exactly the ones expected.
 fn run(case: &Path) -> (String, bool) {
