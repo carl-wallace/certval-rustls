@@ -4,14 +4,18 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::CertificateError;
 
+use der::{Decode, Encode};
+use x509_cert::Certificate;
+
 use certval::CertificationPathSettings;
+use certval_rustls::turducken::alternates;
 use certval_rustls::{environment_from_trust_anchors, CertvalServerVerifier, RevocationChecking};
 
 const CLASSICAL: &str = "root";
@@ -121,4 +125,55 @@ fn an_alternate_is_held_to_what_any_certificate_is() {
     // With revocation checking on, and nothing at hand to say what an alternate's status is.
     let checking = verifier(&[MLDSA], CertificationPathSettings::default()).with_alternates();
     assert!(verify(&checking, "cert", "turducken.example", VALID).is_err());
+}
+
+/// An application that admits only the servers whose certificates the ML-DSA intermediate issued.
+/// The certificate the server sent names the classical intermediate as its issuer, and is all that
+/// rustls has of the server: the alternate that was accepted comes from the observer.
+#[test]
+fn an_application_authorizes_by_the_alternate_an_observer_is_given() {
+    let issuer_of = |certificate: &[u8]| {
+        let certificate = Certificate::from_der(certificate).unwrap();
+        certificate.tbs_certificate().issuer().clone()
+    };
+    let admitted_issuer = Certificate::from_der(&read("mldsa-intermediate"))
+        .unwrap()
+        .tbs_certificate()
+        .subject()
+        .clone();
+    let accepted_targets = Arc::new(Mutex::new(vec![]));
+    let observed_targets = accepted_targets.clone();
+    let verifier = verifier(&[MLDSA], offline())
+        .with_alternates()
+        .with_observer(move |path, _| {
+            let target = path.target.as_bytes().to_vec();
+            observed_targets.lock().unwrap().push(target);
+        });
+
+    assert_eq!(
+        verify(&verifier, "cert", "turducken.example", VALID),
+        Ok(())
+    );
+    let accepted_targets = accepted_targets.lock().unwrap();
+    assert_eq!(accepted_targets.len(), 1);
+    let accepted = &accepted_targets[0];
+
+    // The path's target is the alternate, rebuilt, and not the certificate the server sent.
+    let sent = read("cert");
+    assert_eq!(
+        alternates(&sent).certificates,
+        std::slice::from_ref(accepted)
+    );
+    assert_ne!(accepted, &sent);
+
+    // Authorizing by the certificate sent would turn away a server that should be admitted.
+    assert_ne!(issuer_of(&sent), admitted_issuer);
+    assert_eq!(issuer_of(accepted), admitted_issuer);
+
+    // What the issuer does not set is the same in both.
+    let subject_of = |certificate: &[u8]| {
+        let certificate = Certificate::from_der(certificate).unwrap();
+        certificate.tbs_certificate().subject().to_der().unwrap()
+    };
+    assert_eq!(subject_of(accepted), subject_of(&sent));
 }
