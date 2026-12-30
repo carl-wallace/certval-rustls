@@ -27,7 +27,7 @@ use certval::{
     read_settings, CertFile, CertSource, CertVector, CertificationPathSettings, MemoryCrlSource,
     PkiEnvironment, TaSource,
 };
-use certval_rustls::{alternates, CertvalServerVerifier};
+use certval_rustls::{alternates, AlternateChecking, CertvalServerVerifier};
 
 /// The RSA 2048 PKITS hierarchy, which issued the outer certificates.
 const RSA: &str = "rsa_2048";
@@ -182,7 +182,7 @@ fn unexpected_verdicts(hierarchy: &str, try_alternates: bool) -> Vec<String> {
         let settings = settings(file);
         let verifier = CertvalServerVerifier::new(pe.clone(), settings.clone()).unwrap();
         let verifier = match try_alternates {
-            true => verifier.with_alternates(),
+            true => verifier.with_alternates(AlternateChecking::OuterFirst),
             false => verifier,
         };
         for case in cases.iter().filter(|case| case.group == group) {

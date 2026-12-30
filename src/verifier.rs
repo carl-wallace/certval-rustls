@@ -12,11 +12,14 @@ use const_oid::db::rfc5280::ID_CE_BASIC_CONSTRAINTS;
 use const_oid::db::rfc5912::{ID_RSASSA_PSS, RSA_ENCRYPTION};
 use der::asn1::ObjectIdentifier;
 use der::Decode;
+use log::debug;
 use pkcs1::RsaPublicKeyRef;
 use x509_cert::ext::pkix::KeyUsages;
 
 use crate::error::Error;
 use crate::{path, signature};
+#[cfg(feature = "alternates")]
+use alternate_certificates::alternates;
 use certval::{
     CertificationPath, CertificationPathResults, CertificationPathSettings, ExtensionProcessing,
     PDVCertificate, PDVExtension, PathValidationStatus, PkiEnvironment, TimeOfInterest,
@@ -70,6 +73,56 @@ fn check_end_entity(
     Ok(())
 }
 
+/// The alternates embedded in `end_entity`, rebuilt, in the order they are embedded. Why any was
+/// left out is logged.
+#[cfg(feature = "alternates")]
+fn embedded_alternates(end_entity: &CertificateDer<'_>) -> Vec<Vec<u8>> {
+    let alternates = alternates(end_entity);
+    for reason in &alternates.skipped {
+        debug!("alternates left out: {reason}");
+    }
+    alternates.certificates
+}
+
+/// The certificates to try for a peer that sent `end_entity`, in order: that certificate, and the
+/// alternates embedded in it where `checking` puts them.
+#[cfg(feature = "alternates")]
+fn certificates_to_try(
+    end_entity: &CertificateDer<'_>,
+    checking: AlternateChecking,
+) -> Vec<Vec<u8>> {
+    let outer = vec![end_entity.to_vec()];
+    match checking {
+        AlternateChecking::Off => outer,
+        AlternateChecking::OuterFirst => [outer, embedded_alternates(end_entity)].concat(),
+        AlternateChecking::InnerFirst => [embedded_alternates(end_entity), outer].concat(),
+    }
+}
+
+/// Whether a verifier tries the alternate certificates embedded in the certificate a peer sends,
+/// and in what order. **Experimental**, as the `alternates` feature is.
+///
+/// The certificate sent is the outer one, and its alternates the inner ones. The first that
+/// validates is accepted, and the rest are not looked at, so the order matters only for a peer
+/// with more than one that would validate: it decides which path is found, and so which issuer,
+/// serial number and policies the verifier's observer is given.
+#[cfg(feature = "alternates")]
+#[cfg_attr(docsrs, doc(cfg(feature = "alternates")))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AlternateChecking {
+    /// Alternates are ignored.
+    #[default]
+    Off,
+    /// The certificate sent is tried, then each alternate. A peer that is accepted with alternates
+    /// off is accepted in the same way.
+    OuterFirst,
+    /// Each alternate is tried, then the certificate sent. This suits an application that trusts
+    /// both hierarchies and prefers the alternates', as in a migration to post-quantum
+    /// certificates.
+    InnerFirst,
+}
+
 /// What a verifier calls with the path it accepted for a peer and certval's results for it.
 pub(crate) type Observer = Arc<dyn Fn(&CertificationPath, &CertificationPathResults) + Send + Sync>;
 
@@ -81,21 +134,50 @@ pub(crate) struct Verifier {
     pub(crate) schemes: Vec<SignatureScheme>,
     pub(crate) signature_budget: usize,
     pub(crate) observer: Option<Observer>,
+    #[cfg(feature = "alternates")]
+    pub(crate) alternate_checking: AlternateChecking,
 }
 
 impl fmt::Debug for Verifier {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Verifier")
+        let mut debug = f.debug_struct("Verifier");
+        debug
             .field("trust_anchors", &self.pe.get_trust_anchors().len())
             .field("settings", &self.settings)
             .field("schemes", &self.schemes)
             .field("signature_budget", &self.signature_budget)
-            .field("observer", &self.observer.is_some())
-            .finish()
+            .field("observer", &self.observer.is_some());
+        #[cfg(feature = "alternates")]
+        debug.field("alternate_checking", &self.alternate_checking);
+        debug.finish()
     }
 }
 
 impl Verifier {
+    /// Validates a path for the DER-encoded `certificate` under `settings`, then holds the
+    /// certificate to what TLS asks of a peer's: not a CA's certificate, and an RSA key of the
+    /// settings' minimum size. Returns the certificate, decoded, with the path accepted for it and
+    /// certval's results for that path.
+    fn validate(
+        &self,
+        settings: &CertificationPathSettings,
+        certificate: &[u8],
+        intermediates: &[CertificateDer<'_>],
+        ocsp_response: &[u8],
+    ) -> certval::Result<(PDVCertificate, CertificationPath, CertificationPathResults)> {
+        let target = PDVCertificate::try_from(certificate)?;
+        let (path, results) = path::validate(
+            &self.pe,
+            settings,
+            &target,
+            intermediates,
+            ocsp_response,
+            self.signature_budget,
+        )?;
+        check_end_entity(&self.pe, settings, &target)?;
+        Ok((target, path, results))
+    }
+
     /// [`Error::NoTrustAnchors`] when `pe` holds no trust anchor, since no certificate could then
     /// be accepted.
     pub(crate) fn new(
@@ -111,6 +193,8 @@ impl Verifier {
             schemes: signature::default_signature_schemes(),
             signature_budget: path::DEFAULT_SIGNATURE_BUDGET,
             observer: None,
+            #[cfg(feature = "alternates")]
+            alternate_checking: AlternateChecking::Off,
         })
     }
 
@@ -136,28 +220,32 @@ impl Verifier {
         Ok(settings)
     }
 
-    /// Validates a path for the DER-encoded `certificate` under `settings`, then holds the
-    /// certificate to what TLS asks of a peer's: not a CA's certificate, and an RSA key of the
-    /// settings' minimum size. Returns the certificate, decoded, with the path accepted for it and
-    /// certval's results for that path.
-    pub(crate) fn validate(
+    /// Validates the certificate a peer sent, or an alternate embedded in it when those are to be
+    /// tried: the first that validates, in the order the application chose. Returns that
+    /// certificate, decoded, with the path accepted for it and certval's results for that path.
+    /// When none validates, the error is that of the certificate sent, whatever the order.
+    pub(crate) fn validate_peer(
         &self,
         settings: &CertificationPathSettings,
-        certificate: &[u8],
+        end_entity: &CertificateDer<'_>,
         intermediates: &[CertificateDer<'_>],
         ocsp_response: &[u8],
     ) -> certval::Result<(PDVCertificate, CertificationPath, CertificationPathResults)> {
-        let target = PDVCertificate::try_from(certificate)?;
-        let (path, results) = path::validate(
-            &self.pe,
-            settings,
-            &target,
-            intermediates,
-            ocsp_response,
-            self.signature_budget,
-        )?;
-        check_end_entity(&self.pe, settings, &target)?;
-        Ok((target, path, results))
+        #[cfg(feature = "alternates")]
+        let certificates = certificates_to_try(end_entity, self.alternate_checking);
+        #[cfg(not(feature = "alternates"))]
+        let certificates = [end_entity.as_ref()];
+
+        // Replaced below, since the certificate sent is always among those tried.
+        let mut end_entity_error = certval::Error::Unrecognized;
+        for certificate in &certificates {
+            match self.validate(settings, certificate, intermediates, ocsp_response) {
+                Ok(validated) => return Ok(validated),
+                Err(e) if **certificate == **end_entity => end_entity_error = e,
+                Err(e) => debug!("alternate certificate rejected: {e}"),
+            }
+        }
+        Err(end_entity_error)
     }
 
     /// Tells the observer, when there is one, of a peer accepted through `path`.
@@ -177,3 +265,7 @@ impl Verifier {
         signature::verify(&self.pe, &self.schemes, message, cert, dss, tls13)
     }
 }
+
+#[cfg(all(test, feature = "alternates"))]
+#[path = "../tests/unit/verifier.rs"]
+mod tests;

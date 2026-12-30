@@ -12,6 +12,8 @@ use const_oid::db::rfc5280::ID_KP_CLIENT_AUTH;
 use der::Encode;
 
 use crate::error::{rejected, Error};
+#[cfg(feature = "alternates")]
+use crate::verifier::AlternateChecking;
 use crate::verifier::Verifier;
 use certval::{
     get_trust_anchor_name, CertificationPath, CertificationPathResults, CertificationPathSettings,
@@ -187,9 +189,9 @@ impl CertvalClientVerifier {
     /// Has `observer` called each time a client's certificate is accepted, with the path it was
     /// accepted through and certval's results for that path: the trust anchor and intermediates
     /// used, which need not be the ones the client sent, the policies valid for the path, and what
-    /// settled each certificate's revocation status, if anything did. The observer is
-    /// not called for a certificate that is rejected, and it returns nothing: it cannot reject a
-    /// client.
+    /// settled each certificate's revocation status, if anything did. Where an alternate
+    /// certificate was accepted, the target is the alternate. The observer is not called for a
+    /// certificate that is rejected, and it returns nothing: it cannot reject a client.
     ///
     /// The observer runs inside the handshake, so it must return quickly and not block. rustls
     /// tells a verifier nothing of the connection it is verifying for; the path's target is the
@@ -226,6 +228,35 @@ impl CertvalClientVerifier {
         self.verifier.signature_budget = verifications;
         self
     }
+
+    /// Whether the alternate certificates embedded in a client's certificate are tried, and whether
+    /// before or after that certificate itself. They are ignored unless this is called.
+    /// **Experimental**, as the `alternates` feature is.
+    ///
+    /// Each certificate is tried in the same way and stands on its own, so an alternate can be
+    /// accepted when the certificate that carries it has been revoked. When none validates, the
+    /// error is the client certificate's own.
+    ///
+    /// rustls knows nothing of alternates: when one is accepted, the connection's
+    /// `peer_certificates()` still begins with the certificate the client sent, which may not
+    /// have validated. The two have the same subject, key and names; the issuer, the serial number
+    /// and the extensions an issuer sets, certificate policies among them, are the alternate's own.
+    /// **An application that authorizes clients by any of those**, as by issuer and serial number,
+    /// must take the alternate from [`with_observer`](Self::with_observer), as the target of the
+    /// path it is given: in the certificate sent, they may be values no trusted CA
+    /// vouched for.
+    ///
+    /// The hints sent to clients are not changed. They name the CAs in the environment, which may
+    /// include an alternate's issuer but not that of the certificate carrying it, and a client
+    /// that chooses by them then finds no certificate to send. Such a client needs
+    /// [`with_root_hint_subjects`](Self::with_root_hint_subjects), with the carrying certificate's
+    /// issuer among the names, or with no names.
+    #[cfg(feature = "alternates")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "alternates")))]
+    pub fn with_alternates(mut self, checking: AlternateChecking) -> Self {
+        self.verifier.alternate_checking = checking;
+        self
+    }
 }
 
 impl ClientCertVerifier for CertvalClientVerifier {
@@ -246,7 +277,7 @@ impl ClientCertVerifier for CertvalClientVerifier {
         let settings = self.verifier.settings_for(now, ID_KP_CLIENT_AUTH)?;
         let (_, path, results) = self
             .verifier
-            .validate(&settings, end_entity, intermediates, &[])
+            .validate_peer(&settings, end_entity, intermediates, &[])
             .map_err(rejected)?;
         self.verifier.observe(&path, &results);
         Ok(ClientCertVerified::assertion())
