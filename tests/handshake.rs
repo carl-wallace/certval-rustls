@@ -13,16 +13,18 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, Serve
 use rustls::server::danger::ClientCertVerifier;
 use rustls::{
     CertificateError, ClientConfig, ClientConnection, DistinguishedName, ServerConfig,
-    ServerConnection, SupportedProtocolVersion,
+    ServerConnection, SignatureScheme, SupportedProtocolVersion,
 };
 
 use const_oid::db::rfc5280::{ANY_POLICY, ID_KP_CLIENT_AUTH, ID_KP_SERVER_AUTH};
 use der::asn1::{BitString, Ia5String, ObjectIdentifier};
 use der::{Decode, Encode};
+use p256::ecdsa::signature::hazmat::PrehashSigner;
 use p256::ecdsa::{DerSignature, SigningKey};
 use p256::elliptic_curve::Generate;
 use p256::pkcs8::EncodePrivateKey;
 use rsa::pkcs8::DecodePrivateKey;
+use sha2::{Digest, Sha384};
 use spki::{
     AlgorithmIdentifierOwned, EncodePublicKey, SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef,
 };
@@ -42,7 +44,7 @@ use x509_cert::serial_number::SerialNumber;
 use x509_cert::time::{Time, Validity};
 use x509_cert::{Certificate, TbsCertificate};
 use x509_ocsp::builder::OcspResponseBuilder;
-use x509_ocsp::{CertId, CertStatus, OcspGeneralizedTime, SingleResponse};
+use x509_ocsp::{CertId, CertStatus, OcspGeneralizedTime, RevokedInfo, SingleResponse};
 
 use certval::{
     CertFile, CertSource, CertVector, CertificationPathSettings, PathValidationStatus,
@@ -324,6 +326,26 @@ impl Hierarchy {
         (Arc::new(pe), settings)
     }
 
+    /// As `checking`, with the intermediate in the environment too.
+    fn checking_with_intermediate(
+        &self,
+        revocation: RevocationChecking,
+        crls: &[Vec<u8>],
+    ) -> (Arc<PkiEnvironment>, CertificationPathSettings) {
+        let root = [self.root.to_der().unwrap()];
+        let (mut pe, settings) =
+            environment_from_trust_anchors(root, revocation, crls, None).unwrap();
+        let mut source = CertSource::new();
+        source.push(CertFile {
+            filename: "intermediate".to_string(),
+            bytes: self.ca.to_der().unwrap(),
+        });
+        source.initialize(&settings).unwrap();
+        source.find_all_partial_paths(&pe, &settings);
+        pe.set_certificate_source(source);
+        (Arc::new(pe), settings)
+    }
+
     /// The root's CRL, revoking nothing, and the intermediate's, revoking `revoked`.
     fn crls(&self, revoked: &[u32]) -> Vec<Vec<u8>> {
         let next = Some(Time::try_from(SystemTime::now() + 7 * DAY).unwrap());
@@ -348,10 +370,25 @@ impl Hierarchy {
 
     /// An OCSP response from the intermediate saying `cert` is good.
     fn ocsp_good(&self, cert: &Certificate) -> Vec<u8> {
+        self.ocsp(cert, CertStatus::good())
+    }
+
+    /// An OCSP response from the intermediate saying `cert` is revoked.
+    fn ocsp_revoked(&self, cert: &Certificate) -> Vec<u8> {
+        let revocation_time = OcspGeneralizedTime::try_from(SystemTime::now()).unwrap();
+        let revoked = RevokedInfo {
+            revocation_time,
+            revocation_reason: None,
+        };
+        self.ocsp(cert, CertStatus::revoked(revoked))
+    }
+
+    /// An OCSP response from the intermediate giving `status` for `cert`.
+    fn ocsp(&self, cert: &Certificate, status: CertStatus) -> Vec<u8> {
         let now = OcspGeneralizedTime::try_from(SystemTime::now()).unwrap();
         let later = OcspGeneralizedTime::try_from(SystemTime::now() + DAY).unwrap();
         let cert_id = CertId::from_cert::<sha1::Sha1>(&self.ca, cert).unwrap();
-        let single = SingleResponse::new(cert_id, CertStatus::good(), now).with_next_update(later);
+        let single = SingleResponse::new(cert_id, status, now).with_next_update(later);
         let mut signer = self.ca_key.clone();
         OcspResponseBuilder::new(self.ca.tbs_certificate().subject().clone())
             .with_single_response(single)
@@ -576,6 +613,170 @@ impl rustls::server::ResolvesServerCert for Resolver {
         _hello: rustls::server::ClientHello<'_>,
     ) -> Option<Arc<rustls::sign::CertifiedKey>> {
         Some(self.0.clone())
+    }
+}
+
+type SignFn = dyn Fn(&[u8]) -> Vec<u8> + Send + Sync;
+
+/// A handshake signing key that signs with `sign` and calls the result `scheme`, whether or not it
+/// is: for an algorithm the rustls provider does not sign with, and for a peer that names a scheme
+/// its key does not fit.
+#[derive(Clone)]
+struct SignsAs {
+    scheme: SignatureScheme,
+    sign: Arc<SignFn>,
+}
+
+impl std::fmt::Debug for SignsAs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SignsAs({:?})", self.scheme)
+    }
+}
+
+impl rustls::sign::SigningKey for SignsAs {
+    fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn rustls::sign::Signer>> {
+        offered
+            .contains(&self.scheme)
+            .then(|| Box::new(self.clone()) as Box<dyn rustls::sign::Signer>)
+    }
+
+    fn algorithm(&self) -> rustls::SignatureAlgorithm {
+        // Consulted under TLS 1.2 alone, where these tests use only ECDSA keys.
+        rustls::SignatureAlgorithm::ECDSA
+    }
+}
+
+impl rustls::sign::Signer for SignsAs {
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rustls::Error> {
+        Ok((self.sign)(message))
+    }
+
+    fn scheme(&self) -> SignatureScheme {
+        self.scheme
+    }
+}
+
+/// As `connect`, with a server that presents `chain` and signs with `key`.
+fn connect_signing_with(
+    version: &'static SupportedProtocolVersion,
+    verifier: CertvalServerVerifier,
+    chain: &[CertificateDer<'static>],
+    key: SignsAs,
+) -> Result<(), rustls::Error> {
+    let certified = rustls::sign::CertifiedKey::new(chain.to_vec(), Arc::new(key));
+    let server_config = ServerConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[version])
+        .unwrap()
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(Resolver(Arc::new(certified))));
+    handshake(
+        client_config(version, Arc::new(verifier), None),
+        Arc::new(server_config),
+        "localhost",
+    )
+}
+
+#[cfg(feature = "eddsa")]
+#[test]
+fn server_with_ed25519_key_is_accepted() {
+    let pki = Hierarchy::new("Ed25519");
+    let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+    let spki = key.verifying_key().to_public_key_der().unwrap();
+    let server = pki.end_entity_with(
+        12,
+        SubjectPublicKeyInfoOwned::from_der(spki.as_bytes()).unwrap(),
+        key.to_pkcs8_der().unwrap().as_bytes().to_vec(),
+        valid_now(),
+        Some("localhost"),
+        ID_KP_SERVER_AUTH,
+    );
+    for version in VERSIONS {
+        // The scheme is among those offered by default.
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+        connect(version, verifier, &server, vec![], "localhost").unwrap();
+    }
+}
+
+/// Connects to a server with an ML-DSA key of parameter set `P`, whose handshake signatures are
+/// made with that key and then with another.
+#[cfg(feature = "pqc")]
+fn connect_to_ml_dsa_server<P>(scheme: SignatureScheme)
+where
+    P: ml_dsa::MlDsaParams + 'static,
+    ml_dsa::VerifyingKey<P>: EncodePublicKey,
+{
+    use ml_dsa::signature::{Keypair, SignatureEncoding, Signer};
+
+    let pki = Hierarchy::new("ML-DSA");
+    let key = |seed: u8| ml_dsa::SigningKey::<P>::from_seed(&[seed; 32].into());
+    let spki = key(1).verifying_key().to_public_key_der().unwrap();
+    let server = pki.end_entity_with(
+        13,
+        SubjectPublicKeyInfoOwned::from_der(spki.as_bytes()).unwrap(),
+        // The key is held by `SignsAs`: ring does not sign with ML-DSA.
+        vec![],
+        valid_now(),
+        Some("localhost"),
+        ID_KP_SERVER_AUTH,
+    );
+    let connect_signing_with_seed = |seed: u8| {
+        let sign = move |message: &[u8]| key(seed).sign(message).to_vec();
+        let signs = SignsAs {
+            scheme,
+            sign: Arc::new(sign),
+        };
+        // The scheme is among those offered by default.
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+        connect_signing_with(&rustls::version::TLS13, verifier, &server.chain, signs)
+    };
+    connect_signing_with_seed(1).unwrap();
+    let e = rejected(connect_signing_with_seed(2));
+    assert_eq!(e, CertificateError::BadSignature, "{scheme:?}");
+}
+
+#[cfg(feature = "pqc")]
+#[test]
+fn server_with_ml_dsa_key_is_accepted() {
+    connect_to_ml_dsa_server::<ml_dsa::MlDsa44>(SignatureScheme::ML_DSA_44);
+    connect_to_ml_dsa_server::<ml_dsa::MlDsa65>(SignatureScheme::ML_DSA_65);
+    connect_to_ml_dsa_server::<ml_dsa::MlDsa87>(SignatureScheme::ML_DSA_87);
+}
+
+#[test]
+fn server_whose_key_does_not_fit_its_signature_scheme_is_rejected() {
+    let pki = Hierarchy::new("Fit");
+    let server = pki.server();
+    let key = SigningKey::from_pkcs8_der(server.key.secret_der()).unwrap();
+    // A good ECDSA signature with SHA-384, by a P-256 key.
+    let sign = move |message: &[u8]| {
+        let signature: DerSignature = key.sign_prehash(&Sha384::digest(message)).unwrap();
+        signature.as_bytes().to_vec()
+    };
+    let sign: Arc<SignFn> = Arc::new(sign);
+    let connect_as = |version, scheme| {
+        let verifier = CertvalServerVerifier::new(pki.environment(), offline())
+            .unwrap()
+            .with_signature_schemes(vec![scheme]);
+        let sign = sign.clone();
+        connect_signing_with(version, verifier, &server.chain, SignsAs { scheme, sign })
+    };
+
+    // Under TLS 1.2 `ecdsa_secp384r1_sha384` names a hash and any curve; under TLS 1.3, P-384 too.
+    let p384 = SignatureScheme::ECDSA_NISTP384_SHA384;
+    connect_as(&rustls::version::TLS12, p384).unwrap();
+    for scheme in [
+        p384,
+        SignatureScheme::RSA_PSS_SHA256,
+        SignatureScheme::ED25519,
+    ] {
+        let e = rejected(connect_as(&rustls::version::TLS13, scheme));
+        assert!(
+            matches!(
+                e,
+                CertificateError::UnsupportedSignatureAlgorithmForPublicKeyContext { .. }
+            ),
+            "{scheme:?}: {e:?}"
+        );
     }
 }
 
@@ -1159,6 +1360,75 @@ fn revocation_is_checked_with_what_is_at_hand() {
 
     // `Off` reads nothing.
     connect_at(RevocationChecking::Off, &revoking, &[]).unwrap();
+}
+
+#[test]
+fn a_stapled_response_that_says_revoked_or_does_not_decode_vouches_for_nothing() {
+    let pki = Hierarchy::new("Stapled");
+    let server = pki.server();
+    let crls = pki.crls(&[]);
+    let root_crl = vec![crls[0].clone()];
+    let connect_at = |revocation: RevocationChecking, crls: &[Vec<u8>], ocsp: &[u8]| {
+        let (pe, settings) = pki.checking(revocation, crls);
+        let verifier = CertvalServerVerifier::new(pe, settings).unwrap();
+        let tls13 = &rustls::version::TLS13;
+        connect(tls13, verifier, &server, ocsp.to_vec(), "localhost")
+    };
+
+    let revoked = pki.ocsp_revoked(&server.cert);
+    for level in [
+        RevocationChecking::Required,
+        RevocationChecking::RequiredForEndEntity,
+        RevocationChecking::WhenAvailable,
+    ] {
+        let e = rejected(connect_at(level, &root_crl, &revoked));
+        assert_eq!(e, CertificateError::Revoked, "{level:?}");
+    }
+
+    // One that does not decode is as good as none: the status is undetermined without a CRL, and
+    // the CRL's to give with one.
+    let garbage = b"not an OCSP response";
+    let e = rejected(connect_at(RevocationChecking::Required, &root_crl, garbage));
+    assert_eq!(e, CertificateError::UnknownRevocationStatus);
+    connect_at(RevocationChecking::Required, &crls, garbage).unwrap();
+}
+
+#[test]
+fn revocation_levels_hold_when_the_environment_has_the_intermediate() {
+    let pki = Hierarchy::new("Held Intermediate");
+    let mut server = pki.server();
+    // The server sends its own certificate alone.
+    server.chain.truncate(1);
+    let stapled = pki.ocsp_good(&server.cert);
+    let verifier = |revocation: RevocationChecking, crls: &[Vec<u8>]| {
+        let (pe, settings) = pki.checking_with_intermediate(revocation, crls);
+        CertvalServerVerifier::new(pe, settings).unwrap()
+    };
+    let connect_with = |verifier: CertvalServerVerifier, ocsp: &[u8]| {
+        let tls13 = &rustls::version::TLS13;
+        connect(tls13, verifier, &server, ocsp.to_vec(), "localhost")
+    };
+    let unknown = CertificateError::UnknownRevocationStatus;
+
+    let e = rejected(connect_with(
+        verifier(RevocationChecking::Required, &[]),
+        &[],
+    ));
+    assert_eq!(e, unknown);
+    let end_entity = RevocationChecking::RequiredForEndEntity;
+    assert_eq!(
+        rejected(connect_with(verifier(end_entity, &[]), &[])),
+        unknown
+    );
+    let available = RevocationChecking::WhenAvailable;
+    let revoking = pki.crls(&[10]);
+    let e = rejected(connect_with(verifier(available, &revoking), &[]));
+    assert_eq!(e, CertificateError::Revoked);
+
+    // With no signatures left to spend on a second attempt, through the certificates the server
+    // sent, a path accepted here is the one the environment's own sources gave.
+    connect_with(verifier(end_entity, &[]).with_signature_budget(0), &stapled).unwrap();
+    connect_with(verifier(available, &[]).with_signature_budget(0), &[]).unwrap();
 }
 
 #[test]

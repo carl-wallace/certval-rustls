@@ -10,13 +10,14 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use rustls::{
     client::danger::ServerCertVerifier,
     pki_types::{CertificateDer, ServerName, UnixTime},
+    server::danger::ClientCertVerifier,
     CertificateError,
 };
 
@@ -27,7 +28,10 @@ use certval::{
     read_settings, CertFile, CertSource, CertVector, CertificationPathSettings, MemoryCrlSource,
     PkiEnvironment, TaSource,
 };
-use certval_rustls::{alternates, AlternateChecking, CertvalServerVerifier};
+use certval_rustls::{
+    alternates, set_revocation_checking, AlternateChecking, CertvalClientVerifier,
+    CertvalServerVerifier, RevocationChecking,
+};
 
 /// The RSA 2048 PKITS hierarchy, which issued the outer certificates.
 const RSA: &str = "rsa_2048";
@@ -106,20 +110,29 @@ fn settings(file: &str) -> CertificationPathSettings {
 
 /// An environment with the trust anchor, the CA certificates and the CRLs of `hierarchy`.
 fn environment(hierarchy: &str) -> Arc<PkiEnvironment> {
+    Arc::new(environment_with(&[hierarchy], &[hierarchy]))
+}
+
+/// An environment with the trust anchors and CA certificates of `hierarchies`, and the CRLs of
+/// `with_crls`.
+fn environment_with(hierarchies: &[&str], with_crls: &[&str]) -> PkiEnvironment {
     let settings = settings("default.json");
-    let hierarchy = folder().join(hierarchy);
+    let files_in = |hierarchies: &[&str], kind: &str| -> Vec<(String, Vec<u8>)> {
+        let folders = hierarchies.iter().map(|h| folder().join(h).join(kind));
+        folders.flat_map(|folder| files(&folder)).collect()
+    };
     let mut pe = PkiEnvironment::default();
     pe.populate_5280_pki_environment();
 
     let mut anchors = TaSource::new();
-    for (filename, bytes) in files(&hierarchy.join("ta")) {
+    for (filename, bytes) in files_in(hierarchies, "ta") {
         anchors.push(CertFile { filename, bytes });
     }
     anchors.initialize().unwrap();
     pe.add_trust_anchor_source(Box::new(anchors));
 
     let mut cas = CertSource::new();
-    for (filename, bytes) in files(&hierarchy.join("certs")) {
+    for (filename, bytes) in files_in(hierarchies, "certs") {
         cas.push(CertFile { filename, bytes });
     }
     cas.initialize(&settings).unwrap();
@@ -127,14 +140,40 @@ fn environment(hierarchy: &str) -> Arc<PkiEnvironment> {
     pe.set_certificate_source(cas);
 
     let crls = MemoryCrlSource::new();
-    for (_name, crl) in files(&hierarchy.join("crls")) {
+    for (_name, crl) in files_in(with_crls, "crls") {
         // The source refuses a CRL of a kind certval does not process, such as one whose
         // distribution point is named relative to its issuer. The certificates such a CRL covers
         // are among those `expected.txt` says certval differs on.
         crls.add(&crl);
     }
     pe.add_crl_source(Box::new(crls));
-    Arc::new(pe)
+    pe
+}
+
+/// The settings' time of interest, as rustls gives a verifier the time.
+fn time_of_interest(settings: &CertificationPathSettings) -> UnixTime {
+    let now = Duration::from_secs(settings.get_time_of_interest().as_unix_secs());
+    UnixTime::since_unix_epoch(now)
+}
+
+/// Why `verifier` rejects `certificate` at the settings' time of interest, which it does for the
+/// name if for nothing else.
+fn rejection(
+    verifier: &CertvalServerVerifier,
+    certificate: &[u8],
+    settings: &CertificationPathSettings,
+) -> CertificateError {
+    let result = verifier.verify_server_cert(
+        &CertificateDer::from(certificate),
+        &[],
+        &ServerName::try_from("pkits.example").unwrap(),
+        &[],
+        time_of_interest(settings),
+    );
+    match result {
+        Err(rustls::Error::InvalidCertificate(e)) => e,
+        other => panic!("neither a path's verdict nor a name's: {other:?}"),
+    }
 }
 
 /// Whether `verifier` finds a valid path for the outer certificate `certificate`, or for an
@@ -144,20 +183,8 @@ fn has_valid_path(
     certificate: &[u8],
     settings: &CertificationPathSettings,
 ) -> bool {
-    let now = Duration::from_secs(settings.get_time_of_interest().as_unix_secs());
-    let result = verifier.verify_server_cert(
-        &CertificateDer::from(certificate),
-        &[],
-        &ServerName::try_from("pkits.example").unwrap(),
-        &[],
-        UnixTime::since_unix_epoch(now),
-    );
-    match result {
-        // The path was valid, and the certificate names no server.
-        Err(rustls::Error::InvalidCertificate(CertificateError::NotValidForName)) => true,
-        Err(rustls::Error::InvalidCertificate(_)) => false,
-        other => panic!("neither a path's verdict nor a name's: {other:?}"),
-    }
+    // With a valid path, all that is left to reject is that the certificate names no server.
+    rejection(verifier, certificate, settings) == CertificateError::NotValidForName
 }
 
 /// Whether `certificate` is a CA's. PKITS validates a few of those as targets, and a verifier
@@ -256,4 +283,71 @@ fn no_outer_certificate_has_a_path_in_the_other_hierarchy() {
     for (name, outer) in files(&folder().join("outer")) {
         assert!(!has_valid_path(&verifier, &outer, &settings), "{name}");
     }
+}
+
+#[test]
+fn revoked_certificates_and_expired_crls_are_reported_as_such() {
+    let settings = settings("default.json");
+    // Each hierarchy with the certificates it issued, the alternates presented as they are.
+    for (hierarchy, issued) in [(RSA, "outer"), (ML_DSA, "alternate")] {
+        let verifier =
+            CertvalServerVerifier::new(environment(hierarchy), settings.clone()).unwrap();
+        for (name, expected) in [
+            ("InvalidRevokedEETest3EE", CertificateError::Revoked),
+            (
+                "InvalidOldCRLnextUpdateTest11EE",
+                CertificateError::UnknownRevocationStatus,
+            ),
+            (
+                "Invalidpre2000CRLnextUpdateTest12EE",
+                CertificateError::UnknownRevocationStatus,
+            ),
+        ] {
+            let certificate = fs::read(folder().join(issued).join(format!("{name}.der"))).unwrap();
+            let e = rejection(&verifier, &certificate, &settings);
+            assert_eq!(e, expected, "{hierarchy} {name}");
+        }
+    }
+}
+
+/// The draft lets a relying party consider an alternate whatever became of the outer certificate:
+/// "Revoking the outer certificate does not revoke the alternate certificates and vice versa"
+/// (draft-davidben-lamps-turducken-certs-03, security considerations).
+#[test]
+fn an_alternate_is_accepted_when_only_the_outer_certificate_is_known_to_be_revoked() {
+    // PKITS revokes this certificate in both hierarchies. A client verifier is used because it looks
+    // for no name, so it can accept a PKITS certificate.
+    let name = "InvalidRevokedEETest3EE.der";
+    let outer = fs::read(folder().join("outer").join(name)).unwrap();
+    let alternate = fs::read(folder().join("alternate").join(name)).unwrap();
+    let verify = |with_crls: &[&str], checking: AlternateChecking| {
+        let mut pe = environment_with(&[RSA, ML_DSA], with_crls);
+        let mut settings = settings("default.json");
+        let level = RevocationChecking::WhenAvailable;
+        set_revocation_checking(&mut pe, &mut settings, level, &[], None).unwrap();
+        let accepted = Arc::new(Mutex::new(None));
+        let observed = accepted.clone();
+        let result = CertvalClientVerifier::new(Arc::new(pe), settings.clone())
+            .unwrap()
+            .with_alternates(checking)
+            .with_observer(move |path, _| {
+                *observed.lock().unwrap() = Some(path.target.as_bytes().to_vec());
+            })
+            .verify_client_cert(
+                &CertificateDer::from(outer.as_slice()),
+                &[],
+                time_of_interest(&settings),
+            );
+        let accepted = accepted.lock().unwrap().take();
+        result.map(|_| accepted)
+    };
+    let revoked = rustls::Error::InvalidCertificate(CertificateError::Revoked);
+
+    let result = verify(&[RSA], AlternateChecking::Off);
+    assert_eq!(result, Err(revoked.clone()));
+    let result = verify(&[RSA], AlternateChecking::OuterFirst);
+    assert_eq!(result, Ok(Some(alternate)));
+    // The alternate's own CRL revokes it.
+    let result = verify(&[RSA, ML_DSA], AlternateChecking::OuterFirst);
+    assert_eq!(result, Err(revoked));
 }

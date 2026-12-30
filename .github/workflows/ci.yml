@@ -36,6 +36,17 @@ jobs:
       - run: cargo build --locked --workspace --all-targets
       - run: cargo build --locked --workspace --all-targets --all-features
 
+  # alternate-certificates is #![no_std]; prove it builds for a target that has no std. Built by
+  # itself, so that no other workspace member's features are unified with its own.
+  no-std:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabihf
+      - run: cargo build --locked -p alternate-certificates --target thumbv7em-none-eabihf
+
   # Lints run on stable only, deliberately not across the build matrix: clippy's diagnostics differ
   # between toolchains, so linting against the MSRV pin reports on a compiler nobody develops with.
   lint:
