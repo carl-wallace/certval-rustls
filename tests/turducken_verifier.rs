@@ -1,6 +1,6 @@
-//! The server verifier with certificates that carry alternates: OpenSSL's fixtures, in the
-//! combinations its own client and server test runs. The outer certificates chain to a classical
-//! root and the alternates to an ML-DSA one.
+//! The verifiers with certificates that carry alternates: OpenSSL's fixtures, in the combinations
+//! its own client and server test runs, and as client certificates, which they also permit. The
+//! outer certificates chain to a classical root and the alternates to an ML-DSA one.
 
 use std::fs;
 use std::path::Path;
@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::server::danger::ClientCertVerifier;
 use rustls::CertificateError;
 
 use der::{Decode, Encode};
@@ -16,7 +17,10 @@ use x509_cert::Certificate;
 
 use certval::CertificationPathSettings;
 use certval_rustls::alternates;
-use certval_rustls::{environment_from_trust_anchors, CertvalServerVerifier, RevocationChecking};
+use certval_rustls::{
+    environment_from_trust_anchors, AlternateChecking, CertvalClientVerifier,
+    CertvalServerVerifier, RevocationChecking,
+};
 
 const CLASSICAL: &str = "root";
 const MLDSA: &str = "mldsa-root";
@@ -65,6 +69,35 @@ fn verify(
     }
 }
 
+/// A server's verifier that trusts `roots`, and has not been asked to try alternates.
+fn client_verifier(roots: &[&str], settings: CertificationPathSettings) -> CertvalClientVerifier {
+    let roots = roots.iter().map(|root| read(root));
+    let (pe, _) =
+        environment_from_trust_anchors(roots, RevocationChecking::Off, &[], None).unwrap();
+    CertvalClientVerifier::new(Arc::new(pe), settings).unwrap()
+}
+
+/// Verifies the certificate `client`, sent with every intermediate: the reason it was rejected, if
+/// it was.
+fn verify_client(
+    verifier: &CertvalClientVerifier,
+    client: &str,
+    now: u64,
+) -> Result<(), CertificateError> {
+    let intermediates = ["classical", "mldsa", "untrusted"]
+        .map(|name| CertificateDer::from(read(&format!("{name}-intermediate"))));
+    let result = verifier.verify_client_cert(
+        &CertificateDer::from(read(client)),
+        &intermediates,
+        UnixTime::since_unix_epoch(Duration::from_secs(now)),
+    );
+    match result {
+        Ok(_) => Ok(()),
+        Err(rustls::Error::InvalidCertificate(e)) => Err(e),
+        Err(e) => panic!("not a certificate error: {e}"),
+    }
+}
+
 fn offline() -> CertificationPathSettings {
     let mut settings = CertificationPathSettings::default();
     settings.set_check_revocation_status(false);
@@ -73,7 +106,7 @@ fn offline() -> CertificationPathSettings {
 
 /// Verifies `server` with a verifier that trusts `roots` and tries alternates.
 fn verify_offline(server: &str, roots: &[&str]) -> Result<(), CertificateError> {
-    let verifier = verifier(roots, offline()).with_alternates();
+    let verifier = verifier(roots, offline()).with_alternates(AlternateChecking::OuterFirst);
     verify(&verifier, server, "turducken.example", VALID)
 }
 
@@ -116,14 +149,15 @@ fn server_with_no_trusted_alternate_is_rejected() {
 
 #[test]
 fn an_alternate_is_held_to_what_any_certificate_is() {
-    let mldsa = verifier(&[MLDSA], offline()).with_alternates();
+    let mldsa = verifier(&[MLDSA], offline()).with_alternates(AlternateChecking::OuterFirst);
     assert_eq!(
         verify(&mldsa, "cert", "other.example", VALID),
         Err(CertificateError::NotValidForName)
     );
     assert!(verify(&mldsa, "cert", "turducken.example", EXPIRED).is_err());
     // With revocation checking on, and nothing at hand to say what an alternate's status is.
-    let checking = verifier(&[MLDSA], CertificationPathSettings::default()).with_alternates();
+    let checking = verifier(&[MLDSA], CertificationPathSettings::default())
+        .with_alternates(AlternateChecking::OuterFirst);
     assert!(verify(&checking, "cert", "turducken.example", VALID).is_err());
 }
 
@@ -144,7 +178,7 @@ fn an_application_authorizes_by_the_alternate_an_observer_is_given() {
     let accepted_targets = Arc::new(Mutex::new(vec![]));
     let observed_targets = accepted_targets.clone();
     let verifier = verifier(&[MLDSA], offline())
-        .with_alternates()
+        .with_alternates(AlternateChecking::OuterFirst)
         .with_observer(move |path, _| {
             let target = path.target.as_bytes().to_vec();
             observed_targets.lock().unwrap().push(target);
@@ -176,4 +210,108 @@ fn an_application_authorizes_by_the_alternate_an_observer_is_given() {
         certificate.tbs_certificate().subject().to_der().unwrap()
     };
     assert_eq!(subject_of(accepted), subject_of(&sent));
+}
+
+#[test]
+fn a_clients_alternates_are_ignored_unless_asked_for() {
+    let mldsa = client_verifier(&[MLDSA], offline());
+    assert_eq!(
+        verify_client(&mldsa, "cert", VALID),
+        Err(CertificateError::UnknownIssuer)
+    );
+    assert_eq!(
+        verify_client(
+            &mldsa.with_alternates(AlternateChecking::OuterFirst),
+            "cert",
+            VALID
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn client_is_accepted_through_its_own_certificate_or_an_alternate() {
+    for roots in [&[CLASSICAL][..], &[MLDSA], &[CLASSICAL, MLDSA]] {
+        let verifier =
+            client_verifier(roots, offline()).with_alternates(AlternateChecking::OuterFirst);
+        assert_eq!(verify_client(&verifier, "cert", VALID), Ok(()), "{roots:?}");
+    }
+    let mldsa = client_verifier(&[MLDSA], offline()).with_alternates(AlternateChecking::OuterFirst);
+    for client in ["untrusted-first-cert", "good-first-cert"] {
+        assert_eq!(verify_client(&mldsa, client, VALID), Ok(()), "{client}");
+    }
+}
+
+#[test]
+fn a_clients_alternate_is_held_to_what_any_certificate_is() {
+    let mldsa = client_verifier(&[MLDSA], offline()).with_alternates(AlternateChecking::OuterFirst);
+    assert_eq!(
+        verify_client(&mldsa, "untrusted-only-cert", VALID),
+        Err(CertificateError::UnknownIssuer)
+    );
+    assert!(verify_client(&mldsa, "cert", EXPIRED).is_err());
+    // With revocation checking on, and nothing at hand to say what an alternate's status is.
+    let checking = client_verifier(&[MLDSA], CertificationPathSettings::default())
+        .with_alternates(AlternateChecking::OuterFirst);
+    assert!(verify_client(&checking, "cert", VALID).is_err());
+}
+
+/// The certificate a server authorizes a client by is the first that validated, in the order the
+/// server chose. The order matters only when both would.
+#[test]
+fn an_observer_is_given_the_first_client_certificate_that_validated() {
+    use AlternateChecking::{InnerFirst, Off, OuterFirst};
+
+    let sent = read("cert");
+    let alternate = alternates(&sent).certificates.remove(0);
+    for (roots, checking, expected) in [
+        (&[MLDSA][..], OuterFirst, &alternate),
+        (&[MLDSA], InnerFirst, &alternate),
+        (&[CLASSICAL], OuterFirst, &sent),
+        (&[CLASSICAL], InnerFirst, &sent),
+        (&[CLASSICAL, MLDSA], Off, &sent),
+        (&[CLASSICAL, MLDSA], OuterFirst, &sent),
+        (&[CLASSICAL, MLDSA], InnerFirst, &alternate),
+    ] {
+        let accepted_targets = Arc::new(Mutex::new(vec![]));
+        let observed_targets = accepted_targets.clone();
+        let verifier = client_verifier(roots, offline())
+            .with_alternates(checking)
+            .with_observer(move |path, _| {
+                let target = path.target.as_bytes().to_vec();
+                observed_targets.lock().unwrap().push(target);
+            });
+        assert_eq!(
+            verify_client(&verifier, "cert", VALID),
+            Ok(()),
+            "{roots:?} {checking:?}"
+        );
+        assert_eq!(
+            accepted_targets.lock().unwrap().as_slice(),
+            std::slice::from_ref(expected),
+            "{roots:?} {checking:?}"
+        );
+    }
+}
+
+/// The certificate sent is damaged so that it has an error of its own, unlike its alternate, whose
+/// issuer is not trusted.
+#[test]
+fn the_error_is_that_of_the_certificate_sent_whatever_the_order() {
+    let mut damaged = read("cert");
+    *damaged.last_mut().unwrap() ^= 1;
+    let intermediates = [CertificateDer::from(read("classical-intermediate"))];
+    for checking in [AlternateChecking::OuterFirst, AlternateChecking::InnerFirst] {
+        let verifier = client_verifier(&[CLASSICAL], offline()).with_alternates(checking);
+        let result = verifier.verify_client_cert(
+            &CertificateDer::from(damaged.as_slice()),
+            &intermediates,
+            UnixTime::since_unix_epoch(Duration::from_secs(VALID)),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            rustls::Error::InvalidCertificate(CertificateError::BadSignature),
+            "{checking:?}"
+        );
+    }
 }

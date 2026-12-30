@@ -23,6 +23,9 @@ pub use path::DEFAULT_SIGNATURE_BUDGET;
 pub use revocation::{set_revocation_checking, RevocationChecking, PS_REVOCATION_CHECKING};
 pub use server::CertvalServerVerifier;
 pub use signature::default_signature_schemes;
+#[cfg(feature = "alternates")]
+#[cfg_attr(docsrs, doc(cfg(feature = "alternates")))]
+pub use verifier::AlternateChecking;
 
 #[cfg(feature = "alternates")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alternates")))]

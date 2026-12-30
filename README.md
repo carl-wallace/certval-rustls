@@ -19,8 +19,8 @@ PKI rely on:
 - **The application's cryptographic providers.** Signatures on certificates and on the handshake
   are verified by the providers registered on the environment: certval's software, or a platform
   or hardware provider such as AWS-LC, OpenSSL, Security.framework or CNG.
-- **Alternate certificates, experimentally.** With the `alternates` feature, a client can accept a
-  post-quantum certificate embedded in a server's certificate.
+- **Alternate certificates, experimentally.** With the `alternates` feature, a client or server can
+  accept a post-quantum certificate embedded in the peer's certificate.
 
 ## What a verifier does
 
@@ -93,12 +93,18 @@ names its schemes with `with_signature_schemes`. The SHA-1 schemes and Ed448 are
 ## Alternate certificates
 
 The `alternates` feature, off by default, is experimental: it follows a draft that is not finished.
-It adds `CertvalServerVerifier::with_alternates`. A client that calls it also tries the alternate
-certificates embedded in a server's certificate, as [draft-davidben-lamps-turducken-certs]
-describes, when the certificate itself has no valid path: a client that trusts only a post-quantum
-root can then accept a server whose certificate a traditional CA issued. Verifying an ML-DSA
-signature takes the `pqc` feature, or a provider that does it. Client certificates' alternates are
-not tried.
+It adds `with_alternates` to both verifiers, which has a verifier try the alternate certificates
+embedded in the peer's certificate, as [draft-davidben-lamps-turducken-certs] describes. The first
+certificate that validates is accepted. `AlternateChecking::OuterFirst` tries the certificate itself
+and then its alternates, `InnerFirst` the alternates first, and `Off`, the default, ignores them. A
+client that trusts only a post-quantum root can then accept a server whose certificate a
+traditional CA issued, and a server can do the same for a client. Verifying an ML-DSA signature
+takes the `pqc` feature, or a provider that does it.
+
+An alternate has its own issuer and serial number, and rustls reports only the certificate the peer
+sent. An application that authorizes clients by either takes the accepted certificate from
+`with_observer`. A server may also need `with_root_hint_subjects`, since the hints taken from its
+environment can name an alternate's issuer and not that of the certificate the client holds.
 
 The `alternate-certificates` crate rebuilds the alternates, and the feature re-exports its items
 from this crate. It needs

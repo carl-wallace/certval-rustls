@@ -15,9 +15,10 @@
   oversized is rejected.
 - `environment_from_trust_anchors` creates a `PkiEnvironment` and settings from provided trust
   anchors and a choice of revocation checking.
-- `alternates` feature is off by default and experimental. `CertvalServerVerifier::with_alternates`
-  has a verifier try the alternate certificates embedded in a server's certificate, per
-  draft-davidben-lamps-turducken-certs-03, when that certificate has no valid path.
+- `alternates` feature is off by default and experimental. `with_alternates`, on both verifiers,
+  tries the alternate certificates embedded in the peer's certificate, per
+  draft-davidben-lamps-turducken-certs-03, before or after that certificate as `AlternateChecking`
+  says.
 - `alternate-certificates` is a standalone crate that needs neither rustls nor certval. It rebuilds
   the alternates and says why any was left out. The `alternates` feature re-exports its items
   from this crate.

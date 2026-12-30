@@ -11,9 +11,9 @@ use const_oid::db::rfc5280::ID_KP_SERVER_AUTH;
 
 use crate::error::{rejected, Error};
 use crate::name;
-use crate::verifier::Verifier;
 #[cfg(feature = "alternates")]
-use alternate_certificates::alternates;
+use crate::verifier::AlternateChecking;
+use crate::verifier::Verifier;
 use certval::{
     CertificationPath, CertificationPathResults, CertificationPathSettings, PkiEnvironment,
 };
@@ -83,8 +83,6 @@ use certval::{
 #[derive(Clone, Debug)]
 pub struct CertvalServerVerifier {
     verifier: Verifier,
-    #[cfg(feature = "alternates")]
-    try_alternates: bool,
 }
 
 impl CertvalServerVerifier {
@@ -100,8 +98,6 @@ impl CertvalServerVerifier {
     ) -> Result<Self, Error> {
         Ok(Self {
             verifier: Verifier::new(pe, settings)?,
-            #[cfg(feature = "alternates")]
-            try_alternates: false,
         })
     }
 
@@ -148,24 +144,24 @@ impl CertvalServerVerifier {
         self
     }
 
-    /// Also tries the alternate certificates embedded in a server's certificate, which are
-    /// otherwise ignored. **Experimental**, as the `alternates` feature is.
+    /// Whether the alternate certificates embedded in a server's certificate are tried, and whether
+    /// before or after that certificate itself. They are ignored unless this is called.
+    /// **Experimental**, as the `alternates` feature is.
     ///
-    /// When no path validates for the server's certificate, each alternate is tried in the same
-    /// way, and the name is matched against the one that validates. Each stands on its own, so an
-    /// alternate can be accepted when the certificate that carries it has been revoked. When none
-    /// validates, the error is the server certificate's own.
+    /// Each certificate is tried in the same way and stands on its own, so an alternate can be
+    /// accepted when the certificate that carries it has been revoked. The name is matched against
+    /// the one that validates. When none does, the error is the server certificate's own.
     ///
     /// rustls knows nothing of alternates: when one is accepted, the connection's
-    /// `peer_certificates()` still begins with the certificate the server sent, which did not
-    /// validate. The two have the same subject, key and names; the issuer, the serial number and
-    /// the extensions an issuer sets, certificate policies among them, are the alternate's own.
+    /// `peer_certificates()` still begins with the certificate the server sent, which may not
+    /// have validated. The two have the same subject, key and names; the issuer, the serial number
+    /// and the extensions an issuer sets, certificate policies among them, are the alternate's own.
     /// An application that reads any of those takes the alternate from
     /// [`with_observer`](Self::with_observer), as the target of the path it is given.
     #[cfg(feature = "alternates")]
     #[cfg_attr(docsrs, doc(cfg(feature = "alternates")))]
-    pub fn with_alternates(mut self) -> Self {
-        self.try_alternates = true;
+    pub fn with_alternates(mut self, checking: AlternateChecking) -> Self {
+        self.verifier.alternate_checking = checking;
         self
     }
 }
@@ -180,32 +176,10 @@ impl ServerCertVerifier for CertvalServerVerifier {
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         let settings = self.verifier.settings_for(now, ID_KP_SERVER_AUTH)?;
-        let validate = |certificate: &[u8]| {
-            self.verifier
-                .validate(&settings, certificate, intermediates, ocsp_response)
-        };
-        let validated = validate(end_entity);
-        #[cfg(feature = "alternates")]
-        let validated = validated.or_else(|e| {
-            if !self.try_alternates {
-                return Err(e);
-            }
-            debug!("trying the alternates of a certificate with no valid path: {e}");
-            let alternates = alternates(end_entity);
-            for reason in &alternates.skipped {
-                debug!("alternates left out: {reason}");
-            }
-            alternates
-                .certificates
-                .iter()
-                .find_map(|alternate| {
-                    validate(alternate)
-                        .inspect_err(|e| debug!("alternate certificate rejected: {e}"))
-                        .ok()
-                })
-                .ok_or(e)
-        });
-        let (cert, path, results) = validated.map_err(rejected)?;
+        let (cert, path, results) = self
+            .verifier
+            .validate_peer(&settings, end_entity, intermediates, ocsp_response)
+            .map_err(rejected)?;
         if !name::is_valid_for(&cert, server_name) {
             debug!("certificate rejected for {server_name:?}: none of its names matches");
             return Err(CertificateError::NotValidForName.into());
