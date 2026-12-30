@@ -99,8 +99,10 @@ dependencies = [
  "certval",
  "const-oid",
  "der",
+ "ed25519-dalek",
  "getrandom 0.4.4",
  "log",
+ "ml-dsa",
  "p256",
  "pkcs1",
  "rand_core",
@@ -343,7 +345,9 @@ checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
  "curve25519-dalek",
  "ed25519",
+ "serde",
  "sha2",
+ "signature",
  "subtle",
  "zeroize",
 ]
