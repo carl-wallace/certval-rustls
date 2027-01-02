@@ -33,7 +33,8 @@ use certval::{
 /// CA's certificate, and an RSA key in it must be no shorter than the settings' minimum RSA
 /// modulus, 2048 bits unless set otherwise. A certificate that is itself a trust anchor is held
 /// to the last only. A certificate with no extended key usage extension is accepted, as RFC 5280
-/// has it: the extension restricts a certificate that has it.
+/// has it: the extension restricts a certificate that has it. So is one whose extension holds
+/// `anyExtendedKeyUsage`, which RFC 5280 permits and rustls's webpki verifiers do not accept.
 ///
 /// Verification happens inside the handshake, which does not wait: nothing is fetched. Revocation
 /// is checked with the OCSP response the server stapled and what the environment's CRL sources
@@ -119,7 +120,8 @@ impl CertvalServerVerifier {
     /// and one for each certificate of a path before it is validated. A path through the
     /// environment's own intermediates is tried first and is not counted, nor are the signatures
     /// on revocation data. A hierarchy with many certificates under one name, as around a bridge,
-    /// may need more than the default.
+    /// may need more than the default. The budget is for one handshake: where alternates are tried,
+    /// they share it with the certificate that carries them.
     pub fn with_signature_budget(mut self, verifications: usize) -> Self {
         self.verifier.signature_budget = verifications;
         self

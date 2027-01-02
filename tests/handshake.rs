@@ -16,7 +16,9 @@ use rustls::{
     ServerConnection, SignatureScheme, SupportedProtocolVersion,
 };
 
-use const_oid::db::rfc5280::{ANY_POLICY, ID_KP_CLIENT_AUTH, ID_KP_SERVER_AUTH};
+use const_oid::db::rfc5280::{
+    ANY_EXTENDED_KEY_USAGE, ANY_POLICY, ID_KP_CLIENT_AUTH, ID_KP_SERVER_AUTH,
+};
 use der::asn1::{BitString, Ia5String, ObjectIdentifier};
 use der::{Decode, Encode};
 use p256::ecdsa::signature::hazmat::PrehashSigner;
@@ -1211,6 +1213,21 @@ fn server_without_extended_key_usage_is_accepted() {
         let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
         connect(version, verifier, &server, vec![], "localhost").unwrap();
     }
+}
+
+/// RFC 5280 permits this, and permits refusing it, as webpki does.
+#[test]
+fn any_extended_key_usage_is_accepted_for_either_purpose() {
+    let pki = Hierarchy::new("Any Purpose");
+    let server = pki.server_with(|profile| profile.purpose = Some(ANY_EXTENDED_KEY_USAGE));
+    let verifier = CertvalServerVerifier::new(pki.environment(), offline()).unwrap();
+    verify_server(&verifier, &server.chain).unwrap();
+
+    let client = pki.end_entity(21, valid_now(), None, ANY_EXTENDED_KEY_USAGE);
+    let verifier = CertvalClientVerifier::new(pki.environment(), offline()).unwrap();
+    verifier
+        .verify_client_cert(&client.chain[0], &client.chain[1..], UnixTime::now())
+        .unwrap();
 }
 
 #[test]

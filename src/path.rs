@@ -16,19 +16,19 @@ use certval::{
 };
 
 /// The signature verifications a verifier allows, unless told otherwise, while it seeks a path
-/// through the certificates a peer sent.
+/// through the certificates a peer sent in one handshake.
 pub const DEFAULT_SIGNATURE_BUDGET: usize = 100;
 
-/// The signature verifications still allowed while a path is sought through a peer's certificates,
-/// which the peer chooses and can shape to cost as many as it is given.
-struct SignatureBudget {
+/// The signature verifications still allowed in one handshake while a path is sought through a
+/// peer's certificates, which the peer chooses and can shape to cost as many as it is given.
+pub(crate) struct SignatureBudget {
     /// `None` once more was asked for than remained, so that something was left undone. A budget
     /// spent to the last verification with nothing rejected is `Some(0)`.
     remaining: Option<usize>,
 }
 
 impl SignatureBudget {
-    fn new(verifications: usize) -> Self {
+    pub(crate) fn new(verifications: usize) -> Self {
         Self {
             remaining: Some(verifications),
         }
@@ -206,10 +206,10 @@ fn prepare_paths(
 /// path that fails only because a status could not be determined is accepted where the
 /// [`RevocationChecking`] stored in `settings` allows it.
 ///
-/// The paths through `intermediates` may cost `signature_budget` signature verifications between
-/// them: one for each issuer examined where several bear a name, and one for each certificate of a
-/// path validated, charged before it is validated. When that is spent with no valid path found,
-/// the error is `ProcessingLimitExceeded`. The first attempt, through the environment's own
+/// The signature verifications spent on paths through `intermediates` are taken from `budget`: one
+/// for each issuer examined where several bear a name, and one for each certificate of a path
+/// validated, charged before it is validated. When that is spent with no valid path found, the
+/// error is `ProcessingLimitExceeded`. The first attempt, through the environment's own
 /// sources, is not counted, nor are the signatures on revocation data.
 ///
 /// Returns the path that was accepted and the results certval left for it.
@@ -219,7 +219,7 @@ pub(crate) fn validate(
     target: &PDVCertificate,
     intermediates: &[CertificateDer<'_>],
     ocsp_response: &[u8],
-    signature_budget: usize,
+    budget: &mut SignatureBudget,
 ) -> certval::Result<(CertificationPath, CertificationPathResults)> {
     let revocation = RevocationChecking::from_settings(settings);
     let ocsp_responses: Vec<Vec<u8>> = match ocsp_response.is_empty() {
@@ -256,7 +256,6 @@ pub(crate) fn validate(
         })
         .collect();
     let mut prepared = vec![];
-    let mut budget = SignatureBudget::new(signature_budget);
     prepare_paths(
         pe,
         target,
@@ -264,7 +263,7 @@ pub(crate) fn validate(
         &candidates,
         &mut vec![],
         &mut prepared,
-        &mut budget,
+        budget,
     );
     for mut path in prepared {
         if !budget.take(path.intermediates.len() + 1) {
@@ -282,7 +281,7 @@ pub(crate) fn validate(
         }
     }
     if budget.remaining.is_none() {
-        debug!("no valid path found within {signature_budget} signature verifications");
+        debug!("no valid path found within the signature budget");
         return Err(certval::Error::PathValidation(
             PathValidationStatus::ProcessingLimitExceeded,
         ));
