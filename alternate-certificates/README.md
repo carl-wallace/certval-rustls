@@ -10,8 +10,8 @@ any other, to be validated as RFC 5280 describes.
 
 **Experimental.** The draft is not finished, and this crate will change with it.
 
-It needs neither `std` nor a cryptographic provider. `certval-rustls` uses it to try a server
-certificate's alternates.
+It needs neither `std` nor a cryptographic provider. `certval-rustls` uses it to try the
+alternates in a server's or a client's certificate.
 
 [draft-davidben-lamps-turducken-certs-03]: https://datatracker.ietf.org/doc/draft-davidben-lamps-turducken-certs/03/
 
