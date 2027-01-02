@@ -103,17 +103,21 @@ fn key_fits(
     }
 }
 
-/// The schemes a verifier offers unless told otherwise: ECDSA, which certval's software always
-/// verifies, and those of each algorithm this build's certval software was given by feature: `rsa`,
-/// `eddsa` and `pqc`. An application whose `PkiEnvironment` verifies other algorithms, through a
-/// hardware or platform provider, names its schemes with a verifier's `with_signature_schemes`.
+/// The schemes a verifier offers unless told otherwise: those of each algorithm this build's certval
+/// software was given by feature, which are ECDSA with `rustcrypto`, on by default, and the others
+/// with `rsa`, `eddsa` and `pqc`. With none of these there are no schemes. An application whose
+/// `PkiEnvironment` verifies other algorithms, through a hardware or platform provider, names its
+/// schemes with a verifier's `with_signature_schemes`.
 pub fn default_signature_schemes() -> Vec<SignatureScheme> {
     use SignatureScheme as S;
-    let mut schemes = vec![
-        S::ECDSA_NISTP384_SHA384,
-        S::ECDSA_NISTP256_SHA256,
-        S::ECDSA_NISTP521_SHA512,
-    ];
+    let mut schemes = vec![];
+    if cfg!(feature = "rustcrypto") {
+        schemes.extend([
+            S::ECDSA_NISTP384_SHA384,
+            S::ECDSA_NISTP256_SHA256,
+            S::ECDSA_NISTP521_SHA512,
+        ]);
+    }
     if cfg!(feature = "eddsa") {
         schemes.push(S::ED25519);
     }
