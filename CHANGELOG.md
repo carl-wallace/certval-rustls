@@ -15,6 +15,8 @@
   oversized is rejected.
 - `environment_from_trust_anchors` creates a `PkiEnvironment` and settings from provided trust
   anchors and a choice of revocation checking.
+- `rustcrypto` feature, on by default, provides certval's software hashing and ECDSA verification.
+  Without it, the application's providers verify everything and it names the signature schemes.
 - `alternates` feature is off by default and experimental. `with_alternates`, on both verifiers,
   tries the alternate certificates embedded in the peer's certificate, per
   draft-davidben-lamps-turducken-certs-03, before or after that certificate as `AlternateChecking`

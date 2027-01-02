@@ -70,6 +70,7 @@ where
 }
 
 /// A throwaway RSA key, for an end entity whose handshake signature is RSA.
+#[cfg(feature = "rsa")]
 const RSA_KEY: &[u8] = include_bytes!("examples/rsa2048.p8");
 
 /// A throwaway 1024-bit RSA key, for an end entity whose key is too short.
@@ -574,6 +575,7 @@ fn server_with_ec_key_is_accepted() {
     }
 }
 
+#[cfg(feature = "rsa")]
 #[test]
 fn server_with_rsa_key_is_accepted() {
     let pki = Hierarchy::new("RSA");

@@ -57,7 +57,8 @@ jobs:
         with:
           # Not installed by default.
           components: clippy
-      # Both, since --all-features can't catch warnings that only exist when a feature is absent.
+      # All three, since --all-features can't catch warnings that only exist when a feature is absent.
+      - run: cargo clippy --locked --workspace --all-targets --no-default-features
       - run: cargo clippy --locked --workspace --all-targets
       - run: cargo clippy --locked --workspace --all-targets --all-features
 
@@ -89,5 +90,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --workspace --no-default-features
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --all-features

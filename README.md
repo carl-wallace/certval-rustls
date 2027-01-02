@@ -86,9 +86,13 @@ on the environment.
 
 A verifier tells the peer which handshake signature schemes it accepts. certval's environment
 cannot be asked which algorithms its providers verify, so the default follows this build's certval
-software: ECDSA always, and RSA, Ed25519 and ML-DSA with the `rsa`, `eddsa` and `pqc` features. An
-application whose environment verifies other algorithms, through a hardware or platform provider,
-names its schemes with `with_signature_schemes`. The SHA-1 schemes and Ed448 are not offered.
+software: ECDSA with the `rustcrypto` feature, which is on by default, and RSA, Ed25519 and ML-DSA
+with the `rsa`, `eddsa` and `pqc` features. An application whose environment verifies other
+algorithms, through a hardware or platform provider, names its schemes with
+`with_signature_schemes`. The SHA-1 schemes and Ed448 are not offered.
+
+An application that uses only such providers can leave certval's software out with
+`default-features = false`. No schemes are offered by default then, so it must name them.
 
 ## Alternate certificates
 
