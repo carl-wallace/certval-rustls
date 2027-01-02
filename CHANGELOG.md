@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-rc.1 (unreleased)
+## 0.1.0-rc.1 - 2027-01-02
 
 - `CertvalServerVerifier` and `CertvalClientVerifier` provide rustls certificate verifiers that
   build and validate paths with certval, check revocation with stapled OCSP responses and the

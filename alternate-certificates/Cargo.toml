@@ -12,7 +12,7 @@ repository = "https://github.com/carl-wallace/certval-rustls"
 categories = ["cryptography", "no-std"]
 keywords = ["x509", "pkix", "pqc", "turducken"]
 readme = "README.md"
-include = ["src/**/*.rs", "/README.md", "LICENSE-APACHE", "LICENSE-MIT"]
+include = ["src/**/*.rs", "/README.md", "/CHANGELOG.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [dependencies]
 const-oid = { version = "0.10", default-features = false, features = ["db"] }
