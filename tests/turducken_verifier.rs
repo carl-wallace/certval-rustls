@@ -315,3 +315,25 @@ fn the_error_is_that_of_the_certificate_sent_whatever_the_order() {
         );
     }
 }
+
+/// The certificate sent is damaged, so that it costs two verifications, its own and its issuer's,
+/// before its alternate is tried and accepted for two more. One fewer than the four is too few.
+#[test]
+fn a_certificate_and_its_alternates_share_one_signature_budget() {
+    let mut damaged = read("cert");
+    *damaged.last_mut().unwrap() ^= 1;
+    let intermediates = ["classical", "mldsa"]
+        .map(|name| CertificateDer::from(read(&format!("{name}-intermediate"))));
+    let verify_within = |budget| {
+        client_verifier(&[CLASSICAL, MLDSA], offline())
+            .with_alternates(AlternateChecking::OuterFirst)
+            .with_signature_budget(budget)
+            .verify_client_cert(
+                &CertificateDer::from(damaged.as_slice()),
+                &intermediates,
+                UnixTime::since_unix_epoch(Duration::from_secs(VALID)),
+            )
+    };
+    verify_within(4).unwrap();
+    assert!(verify_within(3).is_err());
+}

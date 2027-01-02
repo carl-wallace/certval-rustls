@@ -17,7 +17,8 @@ use pkcs1::RsaPublicKeyRef;
 use x509_cert::ext::pkix::KeyUsages;
 
 use crate::error::Error;
-use crate::{path, signature};
+use crate::path::{self, SignatureBudget};
+use crate::signature;
 #[cfg(feature = "alternates")]
 use alternate_certificates::alternates;
 use certval::{
@@ -157,13 +158,14 @@ impl Verifier {
     /// Validates a path for the DER-encoded `certificate` under `settings`, then holds the
     /// certificate to what TLS asks of a peer's: not a CA's certificate, and an RSA key of the
     /// settings' minimum size. Returns the certificate, decoded, with the path accepted for it and
-    /// certval's results for that path.
+    /// certval's results for that path. Signature verifications are taken from `budget`.
     fn validate(
         &self,
         settings: &CertificationPathSettings,
         certificate: &[u8],
         intermediates: &[CertificateDer<'_>],
         ocsp_response: &[u8],
+        budget: &mut SignatureBudget,
     ) -> certval::Result<(PDVCertificate, CertificationPath, CertificationPathResults)> {
         let target = PDVCertificate::try_from(certificate)?;
         let (path, results) = path::validate(
@@ -172,7 +174,7 @@ impl Verifier {
             &target,
             intermediates,
             ocsp_response,
-            self.signature_budget,
+            budget,
         )?;
         check_end_entity(&self.pe, settings, &target)?;
         Ok((target, path, results))
@@ -223,7 +225,8 @@ impl Verifier {
     /// Validates the certificate a peer sent, or an alternate embedded in it when those are to be
     /// tried: the first that validates, in the order the application chose. Returns that
     /// certificate, decoded, with the path accepted for it and certval's results for that path.
-    /// When none validates, the error is that of the certificate sent, whatever the order.
+    /// When none validates, the error is that of the certificate sent, whatever the order. All of
+    /// them share one signature budget.
     pub(crate) fn validate_peer(
         &self,
         settings: &CertificationPathSettings,
@@ -236,10 +239,17 @@ impl Verifier {
         #[cfg(not(feature = "alternates"))]
         let certificates = [end_entity.as_ref()];
 
+        let mut budget = SignatureBudget::new(self.signature_budget);
         // Replaced below, since the certificate sent is always among those tried.
         let mut end_entity_error = certval::Error::Unrecognized;
         for certificate in &certificates {
-            match self.validate(settings, certificate, intermediates, ocsp_response) {
+            match self.validate(
+                settings,
+                certificate,
+                intermediates,
+                ocsp_response,
+                &mut budget,
+            ) {
                 Ok(validated) => return Ok(validated),
                 Err(e) if **certificate == **end_entity => end_entity_error = e,
                 Err(e) => debug!("alternate certificate rejected: {e}"),

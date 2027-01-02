@@ -33,6 +33,9 @@ usage. A few things to note are below:
 
 - A client's verifier matches the server's name against the certificate's subject alternative
   names. The subject's common name is not consulted.
+- A certificate with no extended key usage extension, or whose extension holds
+  `anyExtendedKeyUsage`, is accepted for server and client authentication, as RFC 5280 permits.
+  rustls's webpki verifiers do not accept the second.
 - A server's verifier sends clients the names of the environment's issuing CAs as hints for
   choosing a certificate. `with_root_hint_subjects` sets other names, or none.
 - `with_observer` has a verifier report the path each peer was accepted through, and certval's
